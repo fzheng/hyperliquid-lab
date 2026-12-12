@@ -114,6 +114,7 @@ def fetch_earnings_calendar(
     tickers: list[str] | None = None,
     include_all: bool = False,
     pace_s: float = 0.35,
+    progress=None,
 ) -> tuple[list[CalendarEvent], list[dict]]:
     start = start or date.today()
     wanted = None
@@ -128,17 +129,23 @@ def fetch_earnings_calendar(
         day = start + timedelta(days=offset)
         if day.weekday() >= 5:
             continue
+        if progress:
+            progress(f"Fetching Nasdaq earnings {day.isoformat()} ...")
         try:
             found = fetch_nasdaq_earnings_day(day)
             kept = [event for event in found if wanted is None or event.symbol in wanted]
             events.extend(kept)
-            results.append(
-                {"date": day.isoformat(), "status": "ok", "seen": len(found), "kept": len(kept)}
-            )
+            result = {"date": day.isoformat(), "status": "ok", "seen": len(found), "kept": len(kept)}
+            results.append(result)
+            if progress:
+                progress(
+                    f"{result['date']}: ok; seen={result['seen']} kept={result['kept']}"
+                )
         except Exception as exc:
-            results.append(
-                {"date": day.isoformat(), "status": f"error: {exc}", "seen": 0, "kept": 0}
-            )
+            result = {"date": day.isoformat(), "status": f"error: {exc}", "seen": 0, "kept": 0}
+            results.append(result)
+            if progress:
+                progress(f"{result['date']}: {result['status']}")
         if pace_s:
             time.sleep(pace_s)
     events.sort(key=lambda event: (event.event_date, event.timing, event.symbol))

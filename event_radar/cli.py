@@ -175,18 +175,19 @@ def cmd_sec_filings(args) -> int:
 def cmd_earnings_calendar(args) -> int:
     start = date.fromisoformat(args.start) if args.start else date.today()
     tickers = _parse_csv(args.tickers) if args.tickers else None
+    print(
+        "Nasdaq earnings calendar is slow; each trading day can take several seconds.",
+        flush=True,
+    )
     events, results = fetch_earnings_calendar(
         start=start,
         days=args.days,
         tickers=tickers,
         include_all=args.all,
+        progress=lambda message: print(message, flush=True),
     )
     store = _store(args)
     try:
-        for result in results:
-            print(
-                f"{result['date']}: {result['status']}; seen={result['seen']} kept={result['kept']}"
-            )
         inserted = 0
         for event in events:
             inserted += int(store.upsert_calendar_event(event))
