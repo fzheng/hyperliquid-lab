@@ -74,6 +74,15 @@ class EventStore:
             );
             CREATE INDEX IF NOT EXISTS idx_reactions_event ON reactions(event_id, observed_at);
 
+            CREATE TABLE IF NOT EXISTS outcomes (
+                id TEXT PRIMARY KEY,
+                ticket_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_outcomes_ticket ON outcomes(ticket_id, recorded_at);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -261,6 +270,40 @@ class EventStore:
         self.save_ticket(ticket)
         self.add_journal(ticket.id, f"status:{status}", note, ticket.to_dict())
         return ticket
+
+    def save_outcome(self, outcome) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO outcomes (id, ticket_id, status, recorded_at, payload)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                outcome.id,
+                outcome.ticket_id,
+                outcome.status,
+                outcome.recorded_at,
+                json.dumps(outcome.to_dict(), ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+        self.add_journal(outcome.ticket_id, f"outcome:{outcome.status}", outcome.reason, outcome.to_dict())
+
+    def list_outcomes(self, ticket_id: str | None = None, limit: int = 200):
+        from .outcomes import TicketOutcome
+
+        if ticket_id:
+            rows = self.conn.execute(
+                """
+                SELECT * FROM outcomes WHERE ticket_id LIKE ?
+                ORDER BY recorded_at DESC LIMIT ?
+                """,
+                (f"{ticket_id}%", limit),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM outcomes ORDER BY recorded_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [TicketOutcome.from_dict(json.loads(row["payload"])) for row in rows]
 
     def add_journal(
         self, ticket_id: str | None, action: str, note: str = "", payload: dict | None = None

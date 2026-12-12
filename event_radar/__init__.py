@@ -15,4 +15,5 @@ __all__ = [
     "sec",
     "earnings",
     "reactions",
+    "outcomes",
 ]

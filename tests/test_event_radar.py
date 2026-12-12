@@ -6,7 +6,8 @@ from pathlib import Path
 from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
-from event_radar.models import Event, iso, utcnow
+from event_radar.models import Event, Ticket, iso, utcnow
+from event_radar.outcomes import build_outcome, review_outcomes
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
 from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
@@ -228,6 +229,43 @@ class EventRadarTests(unittest.TestCase):
         self.assertGreater(reaction.volume_ratio_60m, 1.0)
         self.assertGreater(reaction.priced_in_estimate, 0.7)
         self.assertLess(estimate_priced_in(-3.0, 1, 3.0), estimate_priced_in(3.0, 1, 3.0))
+
+    def test_ticket_outcome_r_and_review(self):
+        ticket = Ticket(
+            event_id="event1",
+            symbol="MU",
+            side="long",
+            thesis="test",
+            forced_flow="test",
+            trigger=100.0,
+            invalidation=97.5,
+            target=106.0,
+            sizing={"quantity": 100.0, "effective_risk": 250.0},
+        )
+        win = build_outcome(
+            ticket,
+            status="closed",
+            entry_price=100.5,
+            exit_price=106.0,
+            fees=5.0,
+            mfe_r=2.4,
+            mae_r=-0.4,
+            exit_reason="target",
+            mistake_tags=["late"],
+        )
+        self.assertAlmostEqual(win.realized_pnl, 545.0)
+        self.assertAlmostEqual(win.realized_r, 2.18)
+        self.assertGreater(win.slippage_bps, 0)
+        skipped = build_outcome(
+            ticket,
+            status="skipped",
+            reason="gap above pass level",
+        )
+        # Same ticket: review uses latest revision only.
+        review = review_outcomes([win, skipped])
+        self.assertEqual(review["tickets_with_outcomes"], 1)
+        self.assertEqual(review["status_counts"], {"skipped": 1})
+        self.assertEqual(review["skip_reasons"], ["gap above pass level"])
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

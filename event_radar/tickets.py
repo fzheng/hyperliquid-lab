@@ -184,6 +184,7 @@ def render_report(
     tickets: list[Ticket],
     calendar_events=None,
     reactions=None,
+    outcomes=None,
 ) -> str:
     lines = [
         "# Event Radar Report",
@@ -240,6 +241,14 @@ def render_report(
             f"24h runup {reaction.max_runup_pct}% · drawdown {reaction.max_drawdown_pct}% · "
             f"volume ratio {reaction.volume_ratio_60m} · priced-in {priced} · {reaction.source}"
         )
+    lines.extend(["", "## Ticket outcome review", ""])
+    if outcomes:
+        from .outcomes import render_review
+
+        review = render_review(outcomes)
+        lines.extend(review.splitlines()[2:])
+    else:
+        lines.append("No ticket outcomes recorded yet.")
     lines.extend(["", "## Trade tickets", ""])
     if not tickets:
         lines.append("No tickets yet.")

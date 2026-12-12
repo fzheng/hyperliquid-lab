@@ -51,6 +51,15 @@ python -m event_radar approve <ticket_id_prefix> --note "levels checked"
 python -m event_radar reject <ticket_id_prefix> --note "already priced in"
 python -m event_radar journal
 python -m event_radar report --out data/event_radar_report.md
+
+# 票据结果回填：跳过、未触发、成交、平仓都要记；复盘看流程泄漏，不只看盈亏
+python -m event_radar outcome <ticket_id_prefix> --status skipped \
+  --reason "gap above pass level" --lesson "pass rule worked"
+python -m event_radar outcome <ticket_id_prefix> --status closed \
+  --entry-price 100.5 --exit-price 106 --quantity 100 --fees 5 \
+  --mfe-r 2.4 --mae-r -0.4 --exit-reason target --mistakes late
+python -m event_radar outcomes
+python -m event_radar review --out data/ticket_review.md
 ```
 
 数据库默认在 `data/event_radar.db`，已被 `.gitignore` 的 `data/` 规则忽略。
@@ -124,7 +133,7 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 2. X/新闻 webhook 或 API，按发布分钟入库，保留原始文本和作者可信度。
 3. 期权流、short interest、借币费率、链上大额转账。
 4. 股票分钟级价格源：当前股票反应需要导入 OHLCV CSV；接券商/数据商后可自动拉取。
-5. 票据结果回填：是否触发、实际成交、滑点、最大浮盈/浮亏、退出原因、跳过原因，并用真实结果校准 priced-in 启发式。
+5. 用真实票据结果校准 priced-in 启发式和评分权重；样本少时只修流程泄漏，不拟合噪声。
 
 ## 评分与纪律
 

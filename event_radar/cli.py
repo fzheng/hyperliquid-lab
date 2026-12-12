@@ -17,6 +17,13 @@ from .ingest import (
     normalize_event,
 )
 from .models import Event, iso, parse_dt, utcnow
+from .outcomes import (
+    OUTCOME_STATUSES,
+    TERMINAL_STATUSES,
+    build_outcome,
+    render_outcome,
+    render_review,
+)
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
@@ -385,6 +392,69 @@ def cmd_reject(args) -> int:
     return 0
 
 
+def cmd_outcome(args) -> int:
+    store = _store(args)
+    try:
+        ticket = store.get_ticket(args.ticket_id)
+        if not ticket:
+            print(f"Ticket not found: {args.ticket_id}")
+            return 1
+        outcome = build_outcome(
+            ticket,
+            status=args.status,
+            triggered_at=args.triggered_at,
+            entry_time=args.entry_time,
+            entry_price=args.entry_price,
+            quantity=args.quantity,
+            exit_time=args.exit_time,
+            exit_price=args.exit_price,
+            fees=args.fees,
+            mfe_r=args.mfe_r,
+            mae_r=args.mae_r,
+            exit_reason=args.exit_reason,
+            reason=args.reason,
+            mistake_tags=[tag.strip() for tag in args.mistakes.split(",") if tag.strip()],
+            lesson=args.lesson,
+            notes=args.notes,
+        )
+        store.save_outcome(outcome)
+        if outcome.status in TERMINAL_STATUSES:
+            store.set_ticket_status(ticket, outcome.status, args.reason or args.exit_reason)
+        print(render_outcome(outcome))
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_outcomes(args) -> int:
+    store = _store(args)
+    try:
+        outcomes = store.list_outcomes(args.ticket_id, args.limit)
+        if not outcomes:
+            print("No ticket outcomes recorded yet.")
+        for outcome in outcomes:
+            print(render_outcome(outcome))
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_review(args) -> int:
+    store = _store(args)
+    try:
+        review = render_review(store.list_outcomes(limit=args.limit))
+    finally:
+        store.close()
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(review, encoding="utf-8")
+        print(f"Wrote {out}")
+    else:
+        print(review)
+    return 0
+
+
 def cmd_journal(args) -> int:
     store = _store(args)
     try:
@@ -408,6 +478,7 @@ def cmd_report(args) -> int:
                 today.isoformat(), (today + timedelta(days=30)).isoformat(), args.limit
             ),
             reactions=store.list_reactions(limit=args.limit),
+            outcomes=store.list_outcomes(limit=200),
         )
     finally:
         store.close()
@@ -635,6 +706,35 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ticket_id")
     p.add_argument("--note", default="")
     p.set_defaults(func=cmd_reject)
+
+    p = sub.add_parser("outcome", help="record ticket outcome for review")
+    p.add_argument("ticket_id")
+    p.add_argument("--status", required=True, choices=sorted(OUTCOME_STATUSES))
+    p.add_argument("--triggered-at", default="")
+    p.add_argument("--entry-time", default="")
+    p.add_argument("--entry-price", type=float)
+    p.add_argument("--quantity", type=float)
+    p.add_argument("--exit-time", default="")
+    p.add_argument("--exit-price", type=float)
+    p.add_argument("--fees", type=float, default=0.0)
+    p.add_argument("--mfe-r", type=float, help="max favorable excursion in R")
+    p.add_argument("--mae-r", type=float, help="max adverse excursion in R, usually negative")
+    p.add_argument("--exit-reason", default="", help="target/stop/time_stop/manual/invalidation...")
+    p.add_argument("--reason", default="", help="skip/no-fill/expiry reason")
+    p.add_argument("--mistakes", default="", help="comma-separated tags, e.g. chased,late,oversized")
+    p.add_argument("--lesson", default="")
+    p.add_argument("--notes", default="")
+    p.set_defaults(func=cmd_outcome)
+
+    p = sub.add_parser("outcomes", help="list ticket outcomes")
+    p.add_argument("ticket_id", nargs="?", default="")
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(func=cmd_outcomes)
+
+    p = sub.add_parser("review", help="review ticket outcomes and process leaks")
+    p.add_argument("--limit", type=int, default=500)
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_review)
 
     p = sub.add_parser("journal", help="show ticket journal")
     p.add_argument("--limit", type=int, default=30)
