@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from .models import Event, Score, Ticket, iso, utcnow
+from .scoring import score_event
+
+
+class EventStore:
+    """SQLite point-in-time store.
+
+    The first observed copy of an event wins.  Later duplicates do not rewrite
+    published_at/observed_at, which keeps backtests honest about what was
+    knowable at the time.
+    """
+
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def _init_schema(self) -> None:
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS events (
+                id TEXT PRIMARY KEY,
+                published_at TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT,
+                score REAL NOT NULL,
+                grade TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                score_payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_events_published ON events(published_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_events_score ON events(score DESC);
+
+            CREATE TABLE IF NOT EXISTS tickets (
+                id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS journal (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_id TEXT,
+                action TEXT NOT NULL,
+                note TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                payload TEXT DEFAULT '{}'
+            );
+            """
+        )
+        self.conn.commit()
+
+    def upsert_event(self, event: Event) -> tuple[bool, Score]:
+        score = score_event(event)
+        cursor = self.conn.execute(
+            """
+            INSERT OR IGNORE INTO events
+            (id, published_at, observed_at, source, title, url, score, grade, payload, score_payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event.id,
+                event.published_at,
+                event.observed_at,
+                event.source,
+                event.title,
+                event.url,
+                score.total,
+                score.grade,
+                json.dumps(event.to_dict(), ensure_ascii=False),
+                json.dumps(score.to_dict(), ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0, score
+
+    def get_event(self, event_id_or_prefix: str) -> tuple[Event, Score] | None:
+        row = self.conn.execute(
+            "SELECT * FROM events WHERE id = ? OR id LIKE ? ORDER BY published_at DESC LIMIT 1",
+            (event_id_or_prefix, f"{event_id_or_prefix}%"),
+        ).fetchone()
+        if row is None:
+            return None
+        return (
+            Event.from_dict(json.loads(row["payload"])),
+            Score(**json.loads(row["score_payload"])),
+        )
+
+    def list_events(self, min_score: float = 0.0, limit: int = 30) -> list[tuple[Event, Score]]:
+        rows = self.conn.execute(
+            """
+            SELECT * FROM events
+            WHERE score >= ?
+            ORDER BY score DESC, published_at DESC
+            LIMIT ?
+            """,
+            (min_score, limit),
+        ).fetchall()
+        return [
+            (Event.from_dict(json.loads(r["payload"])), Score(**json.loads(r["score_payload"])))
+            for r in rows
+        ]
+
+    def save_ticket(self, ticket: Ticket) -> Ticket:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO tickets (id, event_id, symbol, status, created_at, payload)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ticket.id,
+                ticket.event_id,
+                ticket.symbol,
+                ticket.status,
+                ticket.created_at,
+                json.dumps(ticket.to_dict(), ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+        return ticket
+
+    def get_ticket(self, ticket_id_or_prefix: str) -> Ticket | None:
+        row = self.conn.execute(
+            "SELECT * FROM tickets WHERE id = ? OR id LIKE ? ORDER BY created_at DESC LIMIT 1",
+            (ticket_id_or_prefix, f"{ticket_id_or_prefix}%"),
+        ).fetchone()
+        return Ticket.from_dict(json.loads(row["payload"])) if row else None
+
+    def list_tickets(self, status: str | None = None, limit: int = 30) -> list[Ticket]:
+        if status:
+            rows = self.conn.execute(
+                "SELECT * FROM tickets WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM tickets ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [Ticket.from_dict(json.loads(r["payload"])) for r in rows]
+
+    def set_ticket_status(self, ticket: Ticket, status: str, note: str = "") -> Ticket:
+        ticket.status = status
+        self.save_ticket(ticket)
+        self.add_journal(ticket.id, f"status:{status}", note, ticket.to_dict())
+        return ticket
+
+    def add_journal(
+        self, ticket_id: str | None, action: str, note: str = "", payload: dict | None = None
+    ) -> None:
+        self.conn.execute(
+            "INSERT INTO journal (ticket_id, action, note, created_at, payload) VALUES (?, ?, ?, ?, ?)",
+            (
+                ticket_id,
+                action,
+                note,
+                iso(utcnow()),
+                json.dumps(payload or {}, ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def list_journal(self, limit: int = 30) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM journal ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(row) for row in rows]

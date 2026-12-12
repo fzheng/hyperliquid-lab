@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import timedelta
+from pathlib import Path
+
+from .entities import transmission_paths
+from .ingest import (
+    hyperliquid_market_events,
+    import_jsonl,
+    ingest_sources,
+    load_sources,
+    normalize_event,
+)
+from .models import Event, iso, utcnow
+from .store import EventStore
+from .tickets import create_ticket, render_report, render_ticket, validate_ticket
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DB = PROJECT_ROOT / "data" / "event_radar.db"
+
+
+def _store(args: argparse.Namespace) -> EventStore:
+    return EventStore(args.db)
+
+
+def _print_event(event: Event, score) -> None:
+    paths = transmission_paths(event.entities)
+    exposure = ", ".join(f"{p['symbol']}({p['strength']:.2f})" for p in paths[:5]) or "unmapped"
+    print(f"{score.total:5.1f} {score.grade:6} {event.id[:10]}  {event.title}")
+    print(
+        f"      {event.source} | published {event.published_at} | entities "
+        f"{','.join(event.entities) or '-'} | exposure {exposure}"
+    )
+    print(f"      direction {score.direction:+d} | {score.forced_flow}")
+
+
+def cmd_sources(args) -> int:
+    for source in load_sources(args.source_file):
+        state = "enabled" if source.enabled else "disabled"
+        print(f"{state:8} {source.name:24} credibility={source.credibility:.2f} {source.url}")
+        if source.note:
+            print(f"         note: {source.note}")
+    return 0
+
+
+def cmd_ingest(args) -> int:
+    store = _store(args)
+    try:
+        for result in ingest_sources(store, load_sources(args.source_file), args.limit):
+            print(
+                f"{result['source']}: {result['status']}; "
+                f"new={result['new']} seen={result['seen']}"
+            )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_add_event(args) -> int:
+    store = _store(args)
+    try:
+        event = normalize_event(
+            Event(
+                source=args.source,
+                source_type=args.source_type,
+                title=args.title,
+                body=args.body,
+                url=args.url,
+                published_at=args.published_at or iso(utcnow()),
+                entities=[x.strip().upper() for x in args.entities.split(",") if x.strip()],
+                tags=[x.strip() for x in args.tags.split(",") if x.strip()],
+                credibility=args.credibility,
+                surprise=args.surprise,
+                priced_in=args.priced_in,
+                positioning=args.positioning,
+                liquidity=args.liquidity,
+                direction=args.direction,
+            )
+        )
+        inserted, score = store.upsert_event(event)
+        print("inserted" if inserted else "duplicate; first observed copy kept")
+        _print_event(event, score)
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_import_jsonl(args) -> int:
+    store = _store(args)
+    try:
+        seen, inserted = import_jsonl(store, args.path)
+        print(f"seen={seen} inserted={inserted} duplicates={seen - inserted}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_market_snapshot(args) -> int:
+    store = _store(args)
+    try:
+        coins = [x.strip().upper() for x in args.coins.split(",") if x.strip()]
+        try:
+            events = hyperliquid_market_events(coins, args.min_funding)
+        except Exception as exc:
+            print(f"market snapshot error: {exc}")
+            return 1
+        if not events:
+            print("No crowded-funding events above threshold.")
+        for event in events:
+            inserted, score = store.upsert_event(event)
+            print("inserted" if inserted else "duplicate this hour")
+            _print_event(event, score)
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_list(args) -> int:
+    store = _store(args)
+    try:
+        events = store.list_events(args.min_score, args.limit)
+        if not events:
+            print("No events at or above the score threshold.")
+        for event, score in events:
+            _print_event(event, score)
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_show(args) -> int:
+    store = _store(args)
+    try:
+        found = store.get_event(args.event_id)
+        if not found:
+            print("Event not found")
+            return 1
+        event, score = found
+        print(json.dumps({"event": event.to_dict(), "score": score.to_dict()}, indent=2, ensure_ascii=False))
+        print("\nTransmission paths:")
+        for path in transmission_paths(event.entities):
+            print(
+                f"- {path['source']} -> {path['symbol']} strength={path['strength']:.2f} "
+                f"sign={path['sign']:+d} channel={path['channel']}"
+            )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_ticket(args) -> int:
+    store = _store(args)
+    try:
+        found = store.get_event(args.event_id)
+        if not found:
+            print("Event not found")
+            return 1
+        event, score = found
+        ticket = create_ticket(
+            event,
+            score,
+            symbol=args.symbol,
+            side=args.side,
+            trigger=args.trigger,
+            invalidation=args.invalidation,
+            target=args.target,
+            equity=args.equity,
+            risk_pct=args.risk_pct,
+            max_notional_pct=args.max_notional_pct,
+            time_stop_hours=args.time_stop_hours,
+        )
+        store.save_ticket(ticket)
+        store.add_journal(ticket.id, "created", "draft ticket created; no order placed")
+        print(render_ticket(ticket))
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_tickets(args) -> int:
+    store = _store(args)
+    try:
+        tickets = store.list_tickets(args.status, args.limit)
+        if not tickets:
+            print("No tickets.")
+        for ticket in tickets:
+            print(
+                f"{ticket.id[:10]} {ticket.status:15} {ticket.symbol:8} {ticket.side:5} "
+                f"trigger={ticket.trigger} invalidation={ticket.invalidation} target={ticket.target}"
+            )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_approve(args) -> int:
+    store = _store(args)
+    try:
+        ticket = store.get_ticket(args.ticket_id)
+        if not ticket:
+            print("Ticket not found")
+            return 1
+        errors = validate_ticket(ticket)
+        if errors:
+            print("Approval blocked:")
+            for error in errors:
+                print(f"- {error}")
+            return 2
+        store.set_ticket_status(ticket, "approved", args.note)
+        print(f"Approved for manual execution review: {ticket.id}")
+        print("No order was placed by this system.")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_reject(args) -> int:
+    store = _store(args)
+    try:
+        ticket = store.get_ticket(args.ticket_id)
+        if not ticket:
+            print("Ticket not found")
+            return 1
+        store.set_ticket_status(ticket, "rejected", args.note)
+        print(f"Rejected: {ticket.id}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_journal(args) -> int:
+    store = _store(args)
+    try:
+        for row in store.list_journal(args.limit):
+            print(
+                f"{row['created_at']} ticket={row['ticket_id']} action={row['action']} note={row['note']}"
+            )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_report(args) -> int:
+    store = _store(args)
+    try:
+        report = render_report(
+            store.list_events(args.min_score, args.limit),
+            store.list_tickets(limit=args.limit),
+        )
+    finally:
+        store.close()
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(report, encoding="utf-8")
+        print(f"Wrote {out}")
+    else:
+        print(report)
+    return 0
+
+
+def cmd_seed_demo(args) -> int:
+    store = _store(args)
+    try:
+        now = utcnow()
+        demo_events = [
+            Event(
+                source="DEMO synthetic",
+                source_type="demo",
+                title="DEMO: NVIDIA raises guidance after unexpected AI accelerator demand",
+                body="Synthetic example only. Check memory and networking read-throughs before acting.",
+                url="demo://nvda-guidance",
+                published_at=iso(now - timedelta(minutes=12)),
+                entities=["NVDA"],
+                tags=["earnings"],
+                credibility=0.9,
+                surprise=0.82,
+                priced_in=0.35,
+                positioning=-0.35,
+                direction=1,
+            ),
+            Event(
+                source="DEMO synthetic",
+                source_type="demo",
+                title="DEMO: Elon Musk post revives Dogecoin speculation while Tesla falls",
+                body="Synthetic example only. Separate Musk sentiment from Tesla fundamentals.",
+                url="demo://musk-doge",
+                published_at=iso(now - timedelta(minutes=35)),
+                entities=["TSLA", "DOGE"],
+                credibility=0.55,
+                surprise=0.7,
+                priced_in=0.55,
+                positioning=0.45,
+                direction=1,
+            ),
+        ]
+        created = []
+        for event in demo_events:
+            inserted, score = store.upsert_event(normalize_event(event))
+            print("inserted" if inserted else "duplicate")
+            _print_event(event, score)
+            created.append((event, score))
+        event, score = created[0]
+        ticket = create_ticket(
+            event,
+            score,
+            symbol="MU",
+            side="long",
+            trigger=100.0,
+            invalidation=97.5,
+            target=106.0,
+            equity=100000.0,
+            risk_pct=0.25,
+        )
+        store.save_ticket(ticket)
+        print("\nDemo ticket (synthetic levels, not a recommendation):")
+        print(render_ticket(ticket))
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_watch(args) -> int:
+    seen: set[str] = set()
+    print("Watching feeds and Hyperliquid funding. Ctrl+C to stop. No orders will be placed.")
+    try:
+        while True:
+            store = _store(args)
+            try:
+                ingest_sources(store, load_sources(args.source_file), args.limit)
+                try:
+                    for event in hyperliquid_market_events(min_abs_funding_annualized=args.min_funding):
+                        store.upsert_event(event)
+                except Exception as exc:
+                    print(f"market snapshot error: {exc}")
+                for event, score in store.list_events(args.min_score, 50):
+                    if event.id not in seen:
+                        seen.add(event.id)
+                        _print_event(event, score)
+            finally:
+                store.close()
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print("Stopped.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="event-radar",
+        description="Point-in-time event radar + human-approved trade tickets (no order placement).",
+    )
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="SQLite database path")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("sources", help="list configured feeds")
+    p.add_argument("--source-file")
+    p.set_defaults(func=cmd_sources)
+
+    p = sub.add_parser("ingest", help="ingest RSS/Atom feeds")
+    p.add_argument("--source-file")
+    p.add_argument("--limit", type=int, default=40)
+    p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("add-event", help="add a manual/X/news event")
+    p.add_argument("--title", required=True)
+    p.add_argument("--body", default="")
+    p.add_argument("--source", default="manual")
+    p.add_argument("--source-type", default="manual")
+    p.add_argument("--url", default="")
+    p.add_argument("--published-at", default="")
+    p.add_argument("--entities", default="", help="comma-separated symbols; blank = auto-match")
+    p.add_argument("--tags", default="")
+    p.add_argument("--credibility", type=float, default=0.6)
+    p.add_argument("--surprise", type=float)
+    p.add_argument("--priced-in", type=float, default=0.5)
+    p.add_argument("--positioning", type=float, default=0.0)
+    p.add_argument("--liquidity", type=float)
+    p.add_argument("--direction", type=int, default=0, choices=[-1, 0, 1])
+    p.set_defaults(func=cmd_add_event)
+
+    p = sub.add_parser("import-jsonl", help="import events from JSONL")
+    p.add_argument("path")
+    p.set_defaults(func=cmd_import_jsonl)
+
+    p = sub.add_parser("market-snapshot", help="read Hyperliquid public funding/OI state")
+    p.add_argument("--coins", default="BTC,ETH,SOL,HYPE")
+    p.add_argument("--min-funding", type=float, default=0.50, help="annualized absolute threshold")
+    p.set_defaults(func=cmd_market_snapshot)
+
+    p = sub.add_parser("list", help="list scored events")
+    p.add_argument("--min-score", type=float, default=0.0)
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("show", help="show one event and transmission paths")
+    p.add_argument("event_id")
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("ticket", help="create a draft trade ticket from an event")
+    p.add_argument("event_id")
+    p.add_argument("--symbol")
+    p.add_argument("--side", choices=["long", "short", "watch"])
+    p.add_argument("--trigger", type=float)
+    p.add_argument("--invalidation", type=float)
+    p.add_argument("--target", type=float)
+    p.add_argument("--equity", type=float)
+    p.add_argument("--risk-pct", type=float, default=0.25)
+    p.add_argument("--max-notional-pct", type=float, default=20.0)
+    p.add_argument("--time-stop-hours", type=float, default=48.0)
+    p.set_defaults(func=cmd_ticket)
+
+    p = sub.add_parser("tickets", help="list tickets")
+    p.add_argument("--status")
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(func=cmd_tickets)
+
+    p = sub.add_parser("approve", help="approve a validated ticket for manual execution review")
+    p.add_argument("ticket_id")
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_approve)
+
+    p = sub.add_parser("reject", help="reject a ticket")
+    p.add_argument("ticket_id")
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_reject)
+
+    p = sub.add_parser("journal", help="show ticket journal")
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(func=cmd_journal)
+
+    p = sub.add_parser("report", help="render markdown report")
+    p.add_argument("--min-score", type=float, default=45.0)
+    p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("seed-demo", help="seed clearly labeled synthetic demo events")
+    p.set_defaults(func=cmd_seed_demo)
+
+    p = sub.add_parser("watch", help="poll feeds/market state and print new high-score events")
+    p.add_argument("--source-file")
+    p.add_argument("--interval", type=int, default=300)
+    p.add_argument("--limit", type=int, default=40)
+    p.add_argument("--min-score", type=float, default=60.0)
+    p.add_argument("--min-funding", type=float, default=0.50)
+    p.set_defaults(func=cmd_watch)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

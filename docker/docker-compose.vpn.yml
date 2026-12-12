@@ -1,0 +1,44 @@
+# 只让 bot 走 VPN：bot 容器共享 gluetun 的 network namespace，宿主机和其他
+# 应用完全不受影响。VPN 断线时 gluetun 自带防火墙直接断网（kill switch），
+# 不会悄悄漏回直连。
+#
+# 用法（在 docker/ 目录下）：
+#   cp .env.gluetun.example .env.gluetun   # 填 VPN 账号 / WireGuard 密钥
+#   cp ../.env.example ../.env              # 填交易配置，HL_MODE=live
+#   docker compose -f docker-compose.vpn.yml up -d --build
+#   docker exec hyperliquid-bot curl -s ifconfig.me   # 验证出口 IP
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3
+    container_name: hyperliquid-gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    env_file:
+      - .env.gluetun
+    volumes:
+      - ./gluetun:/gluetun
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8000/v1/publicip/ip"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  bot:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hyperliquid-bot
+    # 关键行：bot 没有自己的网络，所有流量都经过 gluetun 的隧道
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    volumes:
+      # 实盘成交记录持久化到宿主机
+      - ../data:/app/data
+    restart: unless-stopped
