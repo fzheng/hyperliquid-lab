@@ -47,51 +47,19 @@ export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar fomc-calendar
 .venv/bin/python -m event_radar exchange-announcements --days 14
 .venv/bin/python -m event_radar hyperliquid-universe
+./scripts/run_aoying.sh
+./scripts/run_aoying.sh full --open
+./scripts/run_aoying.sh watch
+./scripts/run_aoying.sh test
 .venv/bin/python -m event_radar attention --hours 6 --limit 20
-python -m event_radar aoying-score --hours 24 --limit 20
-python -m event_radar transmission NVDA --direction 1
-python -m event_radar regime
-python -m event_radar crowded --limit 15
-python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
 .venv/bin/python -m event_radar aoying-score --hours 24 --limit 20
-python -m event_radar transmission NVDA --direction 1
-python -m event_radar regime
-python -m event_radar crowded --limit 15
-python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
 .venv/bin/python -m event_radar transmission NVDA --direction 1
-python -m event_radar regime
-python -m event_radar crowded --limit 15
-python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
 .venv/bin/python -m event_radar regime
-python -m event_radar crowded --limit 15
-python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
 .venv/bin/python -m event_radar crowded --limit 15
-python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
-.venv/bin/python -m event_radar draft-ticket <event_id> --preview
-python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
-.venv/bin/python -m event_radar aoying-daily --out data/reports/aoying-daily.md
-python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
-.venv/bin/python -m event_radar preflight <ticket_id> --equity 100000
-python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
 .venv/bin/python -m event_radar derivatives BTC,ETH,SOL,HYPE,XRP,DOGE --emit-event
+.venv/bin/python -m event_radar draft-ticket <event_id> --preview
+.venv/bin/python -m event_radar aoying-daily --out data/reports/aoying-daily.md
+.venv/bin/python -m event_radar preflight <ticket_id> --equity 100000
 .venv/bin/python -m event_radar watch --once --min-score 60 --aoying-daily
 .venv/bin/python -m event_radar transmission BTC --direction 1
 .venv/bin/python -m event_radar calendar --days 30

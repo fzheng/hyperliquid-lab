@@ -128,3 +128,6 @@ AI 不负责：
 7. 执行和风控自动化
 
 任何新功能如果只是服务某个邮箱 setup，而不是服务上面七项，就不进主线。
+
+
+本地一键运行：`./scripts/run_aoying.sh`（quick）、`./scripts/run_aoying.sh full --open`、`./scripts/run_aoying.sh watch`、`./scripts/run_aoying.sh test`。脚本不下单、不读钱包私钥。

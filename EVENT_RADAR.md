@@ -238,3 +238,6 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 python -m unittest tests.test_event_radar -v
 python -m unittest discover -s tests -v
 ```
+
+
+本地一键运行：`./scripts/run_aoying.sh`（quick）、`./scripts/run_aoying.sh full --open`、`./scripts/run_aoying.sh watch`、`./scripts/run_aoying.sh test`。脚本不下单、不读钱包私钥。
