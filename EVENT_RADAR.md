@@ -47,6 +47,7 @@ python -m event_radar regime
 python -m event_radar crowded --limit 15
 python -m event_radar draft-ticket <event_id> --preview
 python -m event_radar aoying-daily --out data/reports/aoying-daily.md
+python -m event_radar preflight <ticket_id> --equity 100000
 
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20

@@ -41,6 +41,7 @@ from .outcomes import (
     render_outcome,
     render_review,
 )
+from .preflight import preflight_ticket, render_preflight
 from .positioning import (
     diff_options_snapshots,
     fetch_finra_short_volume,
@@ -1054,6 +1055,82 @@ def cmd_tickets(args) -> int:
     return 0
 
 
+def cmd_preflight(args) -> int:
+    store = _store(args)
+    try:
+        ticket = store.get_ticket(args.ticket_id)
+        if not ticket:
+            print("Ticket not found")
+            return 1
+        found = store.get_event(ticket.event_id)
+        event = found[0] if found else None
+        events = store.recent_events(limit=2000)
+        open_tickets = store.list_tickets(limit=200)
+        snapshots: dict[str, dict] = {}
+        for snapshot in store.list_positioning_snapshots(limit=300):
+            if snapshot.get("symbol") == ticket.symbol and snapshot.get("kind"):
+                snapshots.setdefault(snapshot["kind"], snapshot)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        calendar = store.list_calendar_events(
+            today.isoformat(), (today + timedelta(days=1)).isoformat(), 50
+        )
+        calendar_soon = [
+            f"{item.event_date} {item.timing} {item.symbol} {item.title}"
+            for item in calendar
+            if item.symbol in {ticket.symbol, "FED", "CPI", "PPI", "PCE", "NFP", "FED_SPEAKER"}
+        ]
+    finally:
+        store.close()
+
+    crypto_rows, combined = _market_rows(args.no_market, args.no_equities)
+    market = {row["symbol"]: row for row in combined or []}
+    row = market.get(ticket.symbol)
+    current_price = args.price or (row or {}).get("mark_px")
+    regime = None
+    if crypto_rows:
+        try:
+            equity_moves = {} if args.no_equities else fetch_equity_moves()
+        except Exception:
+            equity_moves = {}
+        regime = classify_regime(crypto_rows, equity_moves)
+    attention_rows = build_attention(
+        events, market_rows=combined, recent_hours=24, baseline_hours=72, limit=200
+    )
+    attention_by_symbol = {item["symbol"]: item for item in attention_rows}
+    aoying = (
+        aoying_score(
+            event,
+            attention_row=attention_by_symbol.get(ticket.symbol),
+            regime=regime,
+        )
+        if event
+        else None
+    )
+    crowded = None
+    if row and row.get("asset_type") == "crypto":
+        crowded = analyze_crypto(row)
+    elif row or snapshots:
+        crowded = analyze_equity(ticket.symbol, row, snapshots)
+    result = preflight_ticket(
+        ticket,
+        current_price=current_price,
+        regime=regime,
+        crowded=crowded,
+        aoying=aoying,
+        open_tickets=open_tickets,
+        calendar_soon=calendar_soon,
+        equity=args.equity,
+        daily_loss_pct=args.daily_loss_pct,
+        max_daily_loss_pct=args.max_daily_loss_pct,
+        max_cluster_risk_pct=args.max_cluster_risk_pct,
+    )
+    print(render_preflight(result), end="")
+    return 2 if result["verdict"] == "BLOCK" else 0
+
+
 def cmd_approve(args) -> int:
     store = _store(args)
     try:
@@ -1743,6 +1820,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status")
     p.add_argument("--limit", type=int, default=30)
     p.set_defaults(func=cmd_tickets)
+
+    p = sub.add_parser("preflight", help="execution preflight risk checklist for a ticket")
+    p.add_argument("ticket_id")
+    p.add_argument("--price", type=float, default=0.0)
+    p.add_argument("--equity", type=float)
+    p.add_argument("--daily-loss-pct", type=float, default=0.0)
+    p.add_argument("--max-daily-loss-pct", type=float, default=1.0)
+    p.add_argument("--max-cluster-risk-pct", type=float, default=0.5)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.set_defaults(func=cmd_preflight)
 
     p = sub.add_parser("approve", help="approve a validated ticket for manual execution review")
     p.add_argument("ticket_id")

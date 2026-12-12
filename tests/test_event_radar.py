@@ -30,6 +30,7 @@ from event_radar.positioning import (
     parse_nasdaq_option_chain,
     parse_nasdaq_short_interest,
 )
+from event_radar.preflight import preflight_ticket
 from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
 from event_radar.regime import classify_regime
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
@@ -831,6 +832,55 @@ class EventRadarTests(unittest.TestCase):
         self.assertIn("Regime / liquidity", text)
         self.assertIn("Crowded / forced flow", text)
         self.assertIn("no ticket candidate", text)
+
+    def test_preflight_blocks_bad_ticket_and_passes_clean_one(self):
+        from event_radar.models import Ticket
+
+        bad = Ticket(
+            event_id="e1",
+            symbol="NVDA",
+            side="long",
+            thesis="AUTO-DRAFT test",
+            forced_flow="test",
+            trigger=100,
+            invalidation=97,
+            target=103,
+            max_risk_pct=0.25,
+            unknowns=["mechanical placeholder"],
+        )
+        blocked = preflight_ticket(
+            bad,
+            current_price=110,
+            regime={"label": "liquidity_stress", "fit": 0.1, "size_multiplier": 0},
+            aoying={"total": 30, "bucket": "ignore"},
+            crowded={"label": "crowded_long", "side": "long", "trap_score": 90},
+            daily_loss_pct=1.5,
+        )
+        self.assertEqual(blocked["verdict"], "BLOCK")
+        self.assertGreaterEqual(len(blocked["blocks"]), 4)
+
+        clean = Ticket(
+            event_id="e2",
+            symbol="NVDA",
+            side="long",
+            thesis="human thesis",
+            forced_flow="forced cover",
+            trigger=100,
+            invalidation=97,
+            target=107,
+            max_risk_pct=0.25,
+            expires_at="2099-01-01T00:00:00Z",
+        )
+        passed = preflight_ticket(
+            clean,
+            current_price=100.2,
+            regime={"label": "risk_on_trend", "fit": 0.8, "size_multiplier": 1.0},
+            aoying={"total": 75, "bucket": "ticket_candidate"},
+            crowded={"label": "not_crowded", "side": "neutral", "trap_score": 10},
+            equity=100_000,
+        )
+        self.assertEqual(passed["verdict"], "PASS")
+        self.assertEqual(passed["sizing"]["effective_risk_pct"], 0.25)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

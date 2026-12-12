@@ -103,6 +103,7 @@ AI 不负责：
 - `event_radar/`：事件存储、评分、传导、票据、outcome、验证登记
 - `event_radar/universe.py`：熬鹰系统默认 universe
 - `event_radar/attention.py`：热点/注意力/换手雷达（事件速度与来源广度 0-60 + Hyperliquid 全市场热度 + 股票成交量热度 0-40；无市场数据时标 unknown，不当作零热度）
+- `event_radar/preflight.py`：执行前风控检查清单（ticket discipline、human levels、RR、price location、regime、Aoying、crowded trap、cluster risk、daily loss、calendar；PASS/WARN/BLOCK）
 - `event_radar/aoying_daily.py`：watch 整合日报（action queue、regime、attention、Aoying scores、crowded、quiet transmission、calendar、tickets）
 - `event_radar/draft.py`：票据自动草稿（Aoying+transmission+crowded+regime 合成，机械占位 levels，强制 draft_research，人工确认结构位后才能 approve）
 - `event_radar/crowded.py`：crowded/forced-flow 识别（crypto funding/turnover/move；equity options premium skew、short days-to-cover、FINRA ratio、volume ratio；fuel vs trap）
