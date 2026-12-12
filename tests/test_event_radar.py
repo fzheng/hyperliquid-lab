@@ -23,6 +23,7 @@ from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
 from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
 from event_radar.store import EventStore
+from event_radar.validation import make_run, metrics_from_r, register_experiment, walk_forward_folds
 from event_radar.tickets import create_ticket, size_position, validate_ticket
 
 
@@ -517,6 +518,43 @@ class EventRadarTests(unittest.TestCase):
             date(2026, 12, 11),
         )
         self.assertEqual(finra["summary"]["short_volume_ratio"], 0.6)
+
+    def test_validation_registry_gates_and_multiple_testing(self):
+        experiment = register_experiment(
+            family="event-ticket",
+            name="pullback-reclaim-v1",
+            hypothesis="Pullback reclaim after event has positive expectancy",
+            strategy="event ticket",
+            point_in_time=True,
+            costs_included=True,
+            kill_criteria="Kill if OOS expectancy <= 0 after 30 trades",
+        )
+        weak = metrics_from_r([1.5, -1, 1.5, -1], trial_count=20)
+        self.assertFalse(weak["passes_multiple_testing"])
+        self.assertGreater(weak["required_t_for_family_alpha_0_05"], 1.96)
+
+        series = [0.8, -0.4] * 30
+        run = make_run(
+            experiment,
+            series,
+            trial_count=1,
+            perturbation={"a": 0.2, "b": 0.1, "c": -0.05, "d": 0.15, "e": 0.12},
+        )
+        self.assertEqual(run["metrics"]["trades"], 60)
+        self.assertTrue(run["walk_forward_folds"])
+        self.assertGreater(run["oos_expectancy_r"], 0)
+
+        folds = walk_forward_folds(series, folds=4)
+        self.assertEqual(len(folds), 4)
+        self.assertTrue(all(fold["test_n"] > 0 for fold in folds))
+
+        blocked = make_run(
+            {**experiment, "costs_included": False}, [1.5, -1], trial_count=1
+        )
+        self.assertFalse(blocked["gates"]["promotable"])
+        self.assertTrue(
+            any("costs" in blocker for blocker in blocked["gates"]["blockers"])
+        )
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

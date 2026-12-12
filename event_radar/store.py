@@ -106,6 +106,26 @@ class EventStore:
             CREATE INDEX IF NOT EXISTS idx_positioning_symbol
                 ON positioning_snapshots(symbol, kind, observed_at DESC);
 
+            CREATE TABLE IF NOT EXISTS experiments (
+                id TEXT PRIMARY KEY,
+                family TEXT NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_experiments_family
+                ON experiments(family, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS experiment_runs (
+                id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL,
+                run_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_experiment_runs_exp
+                ON experiment_runs(experiment_id, run_at DESC);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -260,6 +280,71 @@ class EventStore:
         rows = self.conn.execute(
             "SELECT payload FROM positioning_snapshots ORDER BY observed_at DESC LIMIT ?",
             (limit,),
+        ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def save_experiment(self, experiment: dict) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO experiments
+            (id, family, name, status, created_at, payload) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                experiment["id"],
+                experiment["family"],
+                experiment["name"],
+                experiment["status"],
+                experiment["created_at"],
+                json.dumps(experiment, ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def get_experiment(self, prefix: str) -> dict | None:
+        rows = self.conn.execute(
+            "SELECT payload FROM experiments WHERE id LIKE ? ORDER BY created_at DESC",
+            (prefix + "%",),
+        ).fetchall()
+        if not rows:
+            return None
+        if len(rows) > 1 and len(prefix) < 12:
+            raise ValueError(f"experiment prefix {prefix!r} is ambiguous")
+        return json.loads(rows[0]["payload"])
+
+    def list_experiments(self, limit: int = 100) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT payload FROM experiments ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def family_trial_count(self, family: str) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM experiments WHERE family = ?", (family,)
+        ).fetchone()
+        return int(row["n"])
+
+    def save_experiment_run(self, run: dict) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO experiment_runs
+            (id, experiment_id, run_at, payload) VALUES (?, ?, ?, ?)
+            """,
+            (
+                run["id"],
+                run["experiment_id"],
+                run["run_at"],
+                json.dumps(run, ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def list_experiment_runs(self, experiment_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT payload FROM experiment_runs
+            WHERE experiment_id = ? ORDER BY run_at DESC
+            """,
+            (experiment_id,),
         ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 

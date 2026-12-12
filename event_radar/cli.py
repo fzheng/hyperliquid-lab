@@ -41,6 +41,7 @@ from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
+from .validation import make_run, register_experiment, render_experiment
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,154 @@ def _print_event(event: Event, score) -> None:
         f"{','.join(event.entities) or '-'} | exposure {exposure}"
     )
     print(f"      direction {score.direction:+d} | {score.forced_flow}")
+
+
+def _parse_r_series(text: str) -> list[float]:
+    return [float(item) for item in text.replace(";", ",").split(",") if item.strip()]
+
+
+def cmd_experiment_register(args) -> int:
+    store = _store(args)
+    try:
+        experiment = register_experiment(
+            family=args.family,
+            name=args.name,
+            hypothesis=args.hypothesis,
+            strategy=args.strategy,
+            params=json.loads(args.params) if args.params else {},
+            universe=args.universe,
+            timeframe=args.timeframe,
+            data_source=args.data_source,
+            point_in_time=args.point_in_time,
+            costs_included=args.costs_included,
+            train_window=args.train_window,
+            test_window=args.test_window,
+            kill_criteria=args.kill_criteria,
+        )
+        store.save_experiment(experiment)
+        print(render_experiment(experiment, [], store.family_trial_count(args.family)))
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_experiment_run(args) -> int:
+    store = _store(args)
+    try:
+        experiment = store.get_experiment(args.experiment_id)
+        if not experiment:
+            print("experiment not found")
+            return 1
+        if args.from_outcomes:
+            latest: dict[str, object] = {}
+            for outcome in store.list_outcomes(limit=1000):
+                latest.setdefault(outcome.ticket_id, outcome)
+            series = [
+                outcome.realized_r
+                for outcome in latest.values()
+                if outcome.realized_r is not None
+            ]
+        else:
+            series = _parse_r_series(args.r_series)
+        perturbation = json.loads(args.perturbation) if args.perturbation else None
+        run = make_run(
+            experiment,
+            series,
+            trial_count=store.family_trial_count(experiment["family"]),
+            oos_series=_parse_r_series(args.oos_r_series) if args.oos_r_series else None,
+            perturbation=perturbation,
+            notes=args.notes,
+        )
+        store.save_experiment_run(run)
+        experiment["status"] = "completed"
+        store.save_experiment(experiment)
+        print(
+            render_experiment(
+                experiment,
+                store.list_experiment_runs(experiment["id"]),
+                store.family_trial_count(experiment["family"]),
+            )
+        )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_experiments(args) -> int:
+    store = _store(args)
+    try:
+        experiments = store.list_experiments(limit=args.limit)
+        if not experiments:
+            print("no experiments registered")
+        for experiment in experiments:
+            runs = store.list_experiment_runs(experiment["id"])
+            print(
+                render_experiment(
+                    experiment, runs, store.family_trial_count(experiment["family"])
+                )
+            )
+            print()
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_experiment_promote(args) -> int:
+    store = _store(args)
+    try:
+        experiment = store.get_experiment(args.experiment_id)
+        if not experiment:
+            print("experiment not found")
+            return 1
+        runs = store.list_experiment_runs(experiment["id"])
+        if not runs or not runs[0]["gates"]["promotable"]:
+            blockers = runs[0]["gates"]["blockers"] if runs else ["no runs"]
+            print("promotion blocked: " + "; ".join(blockers))
+            return 1
+        experiment["status"] = "promoted"
+        store.save_experiment(experiment)
+        print(f"{experiment['id'][:10]} promoted. Gates passed; size still needs a risk budget.")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_validation_report(args) -> int:
+    store = _store(args)
+    try:
+        lines = ["# Strategy validation registry", ""]
+        experiments = store.list_experiments(limit=200)
+        lines.append(f"Registered experiments: {len(experiments)}")
+        families: dict[str, int] = {}
+        for experiment in experiments:
+            families[experiment["family"]] = families.get(experiment["family"], 0) + 1
+        for family, count in sorted(families.items()):
+            lines.append(f"- Family `{family}`: {count} trials (multiple-testing denominator)")
+        lines.append("")
+        for experiment in experiments:
+            lines.append(
+                render_experiment(
+                    experiment,
+                    store.list_experiment_runs(experiment["id"]),
+                    store.family_trial_count(experiment["family"]),
+                )
+            )
+            lines.append("")
+        lines.append(
+            "Note: expectancy from a handful of trades is not an edge estimate. "
+            "Promotion gates require point-in-time data, costs, sample size, "
+            "bootstrap CI, family-wise multiple-testing clearance, drawdown limit, "
+            "and positive out-of-sample expectancy."
+        )
+        text = "\n".join(lines)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+            print(f"wrote {args.out}")
+        print(text)
+    finally:
+        store.close()
+    return 0
 
 
 def cmd_sources(args) -> int:
@@ -928,6 +1077,43 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--db", default=str(DEFAULT_DB), help="SQLite database path")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("experiment-register", help="register a hypothesis before running it")
+    p.add_argument("--family", required=True, help="trial family for multiple-testing count")
+    p.add_argument("--name", required=True)
+    p.add_argument("--hypothesis", required=True)
+    p.add_argument("--strategy", required=True)
+    p.add_argument("--params", default="", help="JSON object")
+    p.add_argument("--universe", default="")
+    p.add_argument("--timeframe", default="")
+    p.add_argument("--data-source", default="")
+    p.add_argument("--point-in-time", action="store_true")
+    p.add_argument("--costs-included", action="store_true")
+    p.add_argument("--train-window", default="")
+    p.add_argument("--test-window", default="")
+    p.add_argument("--kill-criteria", required=True)
+    p.set_defaults(func=cmd_experiment_register)
+
+    p = sub.add_parser("experiment-run", help="record a validation run from an R series")
+    p.add_argument("experiment_id")
+    p.add_argument("--r-series", default="", help="comma-separated realized R values")
+    p.add_argument("--oos-r-series", default="")
+    p.add_argument("--from-outcomes", action="store_true", help="use latest ticket outcome R values")
+    p.add_argument("--perturbation", default="", help='JSON map, e.g. {"fast=10":0.12}')
+    p.add_argument("--notes", default="")
+    p.set_defaults(func=cmd_experiment_run)
+
+    p = sub.add_parser("experiments", help="list registered experiments and gates")
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(func=cmd_experiments)
+
+    p = sub.add_parser("experiment-promote", help="promote only if latest run passes gates")
+    p.add_argument("experiment_id")
+    p.set_defaults(func=cmd_experiment_promote)
+
+    p = sub.add_parser("validation-report", help="write strategy validation registry report")
+    p.add_argument("--out", default="data/validation_report.md")
+    p.set_defaults(func=cmd_validation_report)
 
     p = sub.add_parser("sources", help="list configured feeds")
     p.add_argument("--source-file")

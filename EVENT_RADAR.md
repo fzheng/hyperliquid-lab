@@ -40,6 +40,13 @@ python -m event_radar hyperliquid-universe
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
+# 策略验证：先登记假设和 kill criteria，再记录 R 序列；family 试验数进入多重检验门槛
+python -m event_radar experiment-register --family event-ticket --name pullback-reclaim-v1 \
+  --hypothesis "事件后回踩 reclaim 期望为正" --strategy "event ticket" \
+  --point-in-time --kill-criteria "30 笔后 OOS expectancy <= 0 则停止"
+python -m event_radar experiment-run <experiment_id> --from-outcomes
+python -m event_radar validation-report
+
 # 期权/做空定位：Nasdaq 期权链 + short interest + FINRA 每日 short volume
 python -m event_radar positioning MU,AVGO --emit-event
 
@@ -165,6 +172,7 @@ python -m event_radar daily-report --tz America/New_York
 - 宏观日历：Nasdaq 美国经济日历按 importance 过滤 CPI/PPI/PCE/NFP/FOMC/零售/ISM/JOLTS/初请/EIA 等，保留 consensus/previous；Fed 官方 FOMC 日历解析决议日和 SEP 会议。Nasdaq 经济日历同样是非官方网站 JSON，时间按 ET 展示，交易前回一手源核对
 - 交易所公告：Binance 上币/下币 catalog、OKX 上币/下币公告、Hyperliquid universe 快照 diff。Binance catalog 列表不返回发布时间，系统用 article code URL 去重并保留首次观测时间；Coinbase blog RSS 当前被 Cloudflare 403，未默认接入
 - 期权/做空定位：Nasdaq 期权链快照（volume、OI、P/C、premium proxy、volume/OI 异常、与上一快照 diff）、Nasdaq short interest（双周 settlement、days to cover）、FINRA Reg SHO 每日 short volume。期权链不能识别买方/卖方、开仓/平仓或对冲意图；short volume 含做市/对冲，不等于 short interest 或方向性做空
+- 策略验证和试验登记：假设必须在运行前登记并写 kill criteria；同一 family 的试验数作为多重检验分母。Run 记录 R 序列、expectancy、win rate、profit factor、max drawdown R、bootstrap 95% CI、t-stat、Bonferroni 调整、walk-forward folds、参数扰动正收益比例。Promotion gates 要求 point-in-time 数据、成本计入、至少 30 笔、CI 下界 >0、t-stat 清除 family-wise 门槛、回撤不超限、OOS expectancy >0；不满足只能 blocked，不能 promoted
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。
