@@ -32,6 +32,11 @@ python -m event_radar calendar --days 30
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
+# 事件后价格反应：crypto 直接拉 Hyperliquid 1m K 线；股票可用 OHLCV CSV
+python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
+python -m event_radar reaction <event_id_prefix> --symbol MU --csv data/MU_1m.csv
+python -m event_radar reactions
+
 # 看单个事件的传导路径
 python -m event_radar show <event_id_prefix>
 
@@ -97,6 +102,7 @@ python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 
 - Hyperliquid 公开 `metaAndAssetCtxs`：funding、OI、mark、成交量；只读，不碰账户和订单
 - SEC EDGAR submissions API：ticker → CIK 映射缓存、8-K/10-Q/10-K、Item 代码、accession、acceptance time、原文链接；请求间隔至少 0.15 秒，低于 SEC 10 req/s 上限
 - Nasdaq 财报日历：未来事件单独存 `calendar_events` 表，不混进已发生事件评分；默认 watchlist 为 NVDA、AVGO、MU、SNDK、MSFT、META、AMZN、GOOGL、TSLA、COIN、MSTR
+- 价格反应：Hyperliquid 公开 K 线或 OHLCV CSV，计算事件后 1/5/15/60/240/1440 分钟收益、24 小时最大上冲/回撤、60 分钟成交量比和 priced-in 启发式估计；反应单独存 `reactions` 表，不改写原始事件的首次观测评分
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。
@@ -117,8 +123,8 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 1. 宏观日历、交易所上币/下币公告。
 2. X/新闻 webhook 或 API，按发布分钟入库，保留原始文本和作者可信度。
 3. 期权流、short interest、借币费率、链上大额转账。
-4. 价格反应模块：事件后 1/5/15/60 分钟收益、成交量、跳空和回撤，用来估计 `priced_in`，而不是靠感觉填。
-5. 票据结果回填：是否触发、实际成交、滑点、最大浮盈/浮亏、退出原因、跳过原因。
+4. 股票分钟级价格源：当前股票反应需要导入 OHLCV CSV；接券商/数据商后可自动拉取。
+5. 票据结果回填：是否触发、实际成交、滑点、最大浮盈/浮亏、退出原因、跳过原因，并用真实结果校准 priced-in 启发式。
 
 ## 评分与纪律
 

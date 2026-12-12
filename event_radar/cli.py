@@ -16,7 +16,8 @@ from .ingest import (
     load_sources,
     normalize_event,
 )
-from .models import Event, iso, utcnow
+from .models import Event, iso, parse_dt, utcnow
+from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
@@ -222,6 +223,55 @@ def cmd_calendar(args) -> int:
     return 0
 
 
+def cmd_reaction(args) -> int:
+    store = _store(args)
+    try:
+        found = store.get_event(args.event_id)
+        if not found:
+            print(f"Event not found: {args.event_id}")
+            return 1
+        event, _score = found
+        symbol = (args.symbol or (event.entities[0] if event.entities else "")).upper()
+        if not symbol:
+            print("Pass --symbol; event has no entity to infer it from.")
+            return 2
+        if args.csv:
+            bars = load_bars_csv(args.csv)
+            source = f"CSV {args.csv}"
+        else:
+            event_dt = parse_dt(event.published_at)
+            start = event_dt - timedelta(hours=args.lookback_hours)
+            end = min(utcnow(), event_dt + timedelta(hours=args.forward_hours))
+            if end <= start:
+                end = start + timedelta(hours=1)
+            bars = fetch_hyperliquid_bars(symbol, start, end, interval=args.interval)
+            source = f"Hyperliquid {args.interval} candles"
+        reaction = compute_reaction(event, symbol, bars, source)
+        store.save_reaction(reaction)
+        print(render_reaction(reaction))
+        print(
+            "Stored as a separate reaction record; the original event and its "
+            "first-observed priced-in estimate were not rewritten."
+        )
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_reactions(args) -> int:
+    store = _store(args)
+    try:
+        reactions = store.list_reactions(args.event_id, args.limit)
+        if not reactions:
+            print("No reactions stored yet.")
+        for reaction in reactions:
+            print(render_reaction(reaction))
+            print()
+    finally:
+        store.close()
+    return 0
+
+
 def cmd_list(args) -> int:
     store = _store(args)
     try:
@@ -357,6 +407,7 @@ def cmd_report(args) -> int:
             calendar_events=store.list_calendar_events(
                 today.isoformat(), (today + timedelta(days=30)).isoformat(), args.limit
             ),
+            reactions=store.list_reactions(limit=args.limit),
         )
     finally:
         store.close()
@@ -533,6 +584,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=30)
     p.add_argument("--limit", type=int, default=100)
     p.set_defaults(func=cmd_calendar)
+
+    p = sub.add_parser("reaction", help="measure post-event price reaction and priced-in estimate")
+    p.add_argument("event_id")
+    p.add_argument("--symbol", default="", help="default: first event entity")
+    p.add_argument("--csv", default="", help="OHLCV CSV instead of Hyperliquid candles")
+    p.add_argument("--interval", default="1m", help="Hyperliquid candle interval")
+    p.add_argument("--lookback-hours", type=float, default=4.0)
+    p.add_argument("--forward-hours", type=float, default=25.0)
+    p.set_defaults(func=cmd_reaction)
+
+    p = sub.add_parser("reactions", help="list stored price reactions")
+    p.add_argument("event_id", nargs="?", default="")
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(func=cmd_reactions)
 
     p = sub.add_parser("list", help="list scored events")
     p.add_argument("--min-score", type=float, default=0.0)

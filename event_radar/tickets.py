@@ -180,7 +180,10 @@ def render_ticket(ticket: Ticket) -> str:
 
 
 def render_report(
-    events: list[tuple[Event, Score]], tickets: list[Ticket], calendar_events=None
+    events: list[tuple[Event, Score]],
+    tickets: list[Ticket],
+    calendar_events=None,
+    reactions=None,
 ) -> str:
     lines = [
         "# Event Radar Report",
@@ -218,6 +221,24 @@ def render_report(
         lines.append(
             f"- {item.event_date} · {item.timing} · **{item.symbol}** · {item.title} · "
             f"EPS forecast {item.eps_forecast or 'n/a'} · {item.source}"
+        )
+    lines.extend(["", "## Price reactions", ""])
+    if not reactions:
+        lines.append("No price reactions recorded yet.")
+    for reaction in reactions or []:
+        hour = reaction.horizons.get("60", {})
+        hour_text = (
+            f"+60m {hour['return_pct']:+.2f}%" if hour.get("available") else "+60m n/a"
+        )
+        priced = (
+            f"{reaction.priced_in_estimate:.0%}"
+            if reaction.priced_in_estimate is not None
+            else "n/a"
+        )
+        lines.append(
+            f"- {reaction.symbol} event {reaction.event_id[:10]} · {hour_text} · "
+            f"24h runup {reaction.max_runup_pct}% · drawdown {reaction.max_drawdown_pct}% · "
+            f"volume ratio {reaction.volume_ratio_60m} · priced-in {priced} · {reaction.source}"
         )
     lines.extend(["", "## Trade tickets", ""])
     if not tickets:

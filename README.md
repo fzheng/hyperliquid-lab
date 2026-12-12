@@ -44,6 +44,7 @@ export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar sec-filings --forms 8-K,10-Q,10-K --days 14
 .venv/bin/python -m event_radar earnings-calendar --days 14
 .venv/bin/python -m event_radar calendar --days 30
+.venv/bin/python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
 .venv/bin/python -m event_radar list --min-score 45 --limit 20
 .venv/bin/python -m event_radar report --out data/event_radar_report.md
 ```

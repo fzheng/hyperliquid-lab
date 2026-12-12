@@ -65,6 +65,15 @@ class EventStore:
             );
             CREATE INDEX IF NOT EXISTS idx_calendar_date ON calendar_events(event_date, symbol);
 
+            CREATE TABLE IF NOT EXISTS reactions (
+                id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_reactions_event ON reactions(event_id, observed_at);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -176,6 +185,39 @@ class EventStore:
             (*params, limit),
         ).fetchall()
         return [CalendarEvent.from_dict(json.loads(row["payload"])) for row in rows]
+
+    def save_reaction(self, reaction) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO reactions (id, event_id, symbol, observed_at, payload)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                reaction.id,
+                reaction.event_id,
+                reaction.symbol,
+                reaction.observed_at,
+                json.dumps(reaction.to_dict(), ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def list_reactions(self, event_id: str | None = None, limit: int = 30):
+        from .reactions import Reaction
+
+        if event_id:
+            rows = self.conn.execute(
+                """
+                SELECT * FROM reactions WHERE event_id LIKE ?
+                ORDER BY observed_at DESC LIMIT ?
+                """,
+                (f"{event_id}%", limit),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM reactions ORDER BY observed_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [Reaction.from_dict(json.loads(row["payload"])) for row in rows]
 
     def save_ticket(self, ticket: Ticket) -> Ticket:
         self.conn.execute(

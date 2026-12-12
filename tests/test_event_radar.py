@@ -7,6 +7,7 @@ from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
 from event_radar.models import Event, iso, utcnow
+from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
 from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
 from event_radar.store import EventStore
@@ -189,6 +190,44 @@ class EventRadarTests(unittest.TestCase):
             listed = store.list_calendar_events("2026-12-01", "2026-12-31")
             store.close()
             self.assertEqual([event.symbol for event in listed], ["MU"])
+
+    def test_price_reaction_and_priced_in_estimate(self):
+        event_time = utcnow() - timedelta(hours=2)
+        event = Event(
+            source="test",
+            source_type="manual",
+            title="BTC event",
+            published_at=iso(event_time),
+            entities=["BTC"],
+            direction=1,
+        )
+        bars = []
+        for minute in range(-60, 121):
+            price = 100.0
+            volume = 10.0
+            if minute >= 60:
+                price = 103.0
+                volume = 30.0
+            elif minute >= 15:
+                price = 101.5
+                volume = 20.0
+            elif minute >= 1:
+                price = 100.5
+            bars.append(
+                PriceBar(
+                    timestamp=iso(event_time + timedelta(minutes=minute)),
+                    open=price,
+                    high=price * 1.01,
+                    low=price * 0.99,
+                    close=price,
+                    volume=volume,
+                )
+            )
+        reaction = compute_reaction(event, "BTC", bars, "fixture")
+        self.assertEqual(reaction.horizons["60"]["return_pct"], 3.0)
+        self.assertGreater(reaction.volume_ratio_60m, 1.0)
+        self.assertGreater(reaction.priced_in_estimate, 0.7)
+        self.assertLess(estimate_priced_in(-3.0, 1, 3.0), estimate_priced_in(3.0, 1, 3.0))
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
