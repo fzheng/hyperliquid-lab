@@ -15,6 +15,7 @@ from .attention import (
     render_attention,
     save_market_state,
 )
+from .aoying import rank_aoying_events, render_aoying_scores
 from .daily import render_daily_report
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
@@ -273,6 +274,37 @@ def cmd_attention(args) -> int:
         limit=args.limit,
     )
     text = render_attention(ranked, recent_hours=args.hours)
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def cmd_aoying_score(args) -> int:
+    store = _store(args)
+    try:
+        events = store.recent_events(limit=2000)
+    finally:
+        store.close()
+    market_rows = None
+    if not args.no_market:
+        try:
+            market_rows = fetch_hyperliquid_contexts()
+        except Exception as exc:
+            print(f"market heat unavailable ({exc}); scoring without market confirmation")
+    attention_rows = build_attention(
+        events,
+        market_rows=market_rows,
+        recent_hours=args.hours,
+        baseline_hours=args.baseline_hours,
+        limit=200,
+    )
+    regime = {"label": args.regime, "fit": args.regime_fit} if args.regime else None
+    scored = rank_aoying_events(events, attention_rows, regime=regime, limit=args.limit)
+    text = render_aoying_scores(scored)
     print(text, end="")
     if args.out:
         out = Path(args.out)
@@ -1184,6 +1216,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--state", default="", help="market snapshot state path for OI deltas")
     p.add_argument("--out", default="", help="also write the report to this markdown path")
     p.set_defaults(func=cmd_attention)
+
+    p = sub.add_parser(
+        "aoying-score", help="rank events with the Aoying scoring model"
+    )
+    p.add_argument("--hours", type=float, default=24.0)
+    p.add_argument("--baseline-hours", type=float, default=72.0)
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--regime", default="", help="manual regime label, e.g. risk_on")
+    p.add_argument("--regime-fit", type=float, default=0.5, help="0 hostile to 1 supportive")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_aoying_score)
 
     p = sub.add_parser("sources", help="list configured feeds")
     p.add_argument("--source-file")

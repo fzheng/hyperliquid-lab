@@ -7,6 +7,7 @@ from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
 from event_radar.alerts import alert_cluster_key, alert_decision, build_alert, dispatch_alert
+from event_radar.aoying import aoying_score, rank_aoying_events
 from event_radar.attention import (
     build_attention,
     event_attention,
@@ -623,6 +624,52 @@ class EventRadarTests(unittest.TestCase):
         btc = next(r for r in ranked if r["symbol"] == "BTC")
         self.assertTrue(any("market" in u for u in btc["unknowns"]))
         self.assertIn("not a trade recommendation", render_attention(ranked))
+
+    def test_aoying_score_buckets_and_blockers(self):
+        now = utcnow()
+        hot = Event(
+            source="Exchange",
+            source_type="exchange_announcement",
+            title="HOT listing approval raises guidance",
+            published_at=iso(now - timedelta(minutes=20)),
+            entities=["BTC"],
+            credibility=0.95,
+            surprise=0.9,
+            priced_in=0.2,
+            positioning=-0.7,
+            direction=1,
+        )
+        scored = aoying_score(
+            hot,
+            attention_row={"combined": 80, "market_heat": {"total": 30}},
+            regime={"label": "risk_on", "fit": 0.9},
+            now=now,
+        )
+        self.assertEqual(scored["bucket"], "ticket_candidate")
+        self.assertEqual(scored["persistence"], "sustainable")
+        self.assertFalse(scored["blockers"])
+
+        priced = Event(
+            source="News",
+            title="BTC surge record revenue",
+            published_at=iso(now - timedelta(minutes=20)),
+            entities=["BTC"],
+            credibility=0.8,
+            surprise=0.8,
+            priced_in=0.9,
+            positioning=0.8,
+            direction=1,
+        )
+        priced_scored = aoying_score(
+            priced,
+            attention_row={"combined": 80, "market_heat": {"total": 30}},
+            now=now,
+        )
+        self.assertIn("likely priced in; chasing has poor payoff", priced_scored["blockers"])
+        self.assertNotEqual(priced_scored["bucket"], "ticket_candidate")
+
+        ranked = rank_aoying_events([priced, hot], [], now=now)
+        self.assertEqual(ranked[0]["title"], hot.title)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
