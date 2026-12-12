@@ -18,6 +18,7 @@ from event_radar.attention import (
 )
 from event_radar.aoying_daily import build_aoying_daily, render_aoying_daily
 from event_radar.crowded import analyze_crypto, analyze_equity
+from event_radar.derivatives import analyze_derivatives, parse_okx_liquidations
 from event_radar.daily import render_daily_report
 from event_radar.draft import draft_ticket, propose_levels
 from event_radar.exchanges import parse_binance_articles, parse_okx_announcements
@@ -881,6 +882,37 @@ class EventRadarTests(unittest.TestCase):
         )
         self.assertEqual(passed["verdict"], "PASS")
         self.assertEqual(passed["sizing"]["effective_risk_pct"], 0.25)
+
+    def test_derivatives_liquidation_and_basis(self):
+        payload = {
+            "data": [
+                {
+                    "details": [
+                        {"posSide": "long", "sz": "1000", "bkPx": "50000", "ts": "1000"},
+                        {"posSide": "short", "sz": "100", "bkPx": "50000", "ts": "2000"},
+                    ]
+                }
+            ]
+        }
+        liq = parse_okx_liquidations(payload, ct_val=0.01)
+        self.assertEqual(liq["long_notional"], 500_000)
+        self.assertEqual(liq["short_notional"], 50_000)
+        result = analyze_derivatives(
+            "BTC",
+            {"basis_bps": -40, "open_interest_notional": 2_000_000_000},
+            {
+                "basis_bps": -20,
+                "open_interest_usd": 1_500_000_000,
+                "liquidations": {
+                    **liq,
+                    "total_notional": 2_000_000,
+                    "imbalance": 0.8,
+                },
+            },
+        )
+        self.assertIn("basis_discount_extreme", result["labels"])
+        self.assertIn("long_liquidation_cascade", result["labels"])
+        self.assertGreater(result["cascade_score"], 45)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

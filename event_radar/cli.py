@@ -21,6 +21,13 @@ from .aoying_daily import build_aoying_daily, render_aoying_daily
 from .crowded import analyze_crypto, analyze_equity, rank_crowded, render_crowded
 from .draft import draft_ticket, render_draft
 from .daily import render_daily_report
+from .derivatives import (
+    analyze_derivatives,
+    derivatives_event,
+    fetch_okx_derivatives,
+    hyperliquid_basis_rows,
+    render_derivatives,
+)
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
 from .exchanges import fetch_exchange_announcements, hyperliquid_universe_events
@@ -434,6 +441,55 @@ def cmd_crowded(args) -> int:
     ranked = rank_crowded(rows, limit=args.limit)
     text = render_crowded(ranked)
     print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def cmd_derivatives(args) -> int:
+    symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    hl = {row["symbol"]: row for row in hyperliquid_basis_rows()}
+    if not symbols:
+        symbols = [
+            row["symbol"]
+            for row in sorted(hl.values(), key=lambda item: abs(item["basis_bps"]), reverse=True)[: args.limit]
+        ]
+    results = []
+    errors = []
+    for symbol in symbols:
+        okx = None
+        try:
+            okx = fetch_okx_derivatives(symbol, liquidation_limit=args.liquidation_limit)
+        except Exception as exc:
+            errors.append(f"{symbol}: OKX unavailable ({exc})")
+        results.append(analyze_derivatives(symbol, hl.get(symbol), okx))
+    results.sort(key=lambda item: item["cascade_score"], reverse=True)
+    text = render_derivatives(results)
+    print(text, end="")
+    for error in errors:
+        print(error)
+    store = _store(args)
+    try:
+        for result in results:
+            store.save_positioning_snapshot(
+                {
+                    "id": f"derivatives:{result['symbol']}:{iso(utcnow())}",
+                    "symbol": result["symbol"],
+                    "kind": "derivatives",
+                    "observed_at": iso(utcnow()),
+                    **result,
+                }
+            )
+            if args.emit_event:
+                event = derivatives_event(result)
+                if event:
+                    inserted, _ = store.insert_event(event)
+                    print(f"event {result['symbol']}: {'inserted' if inserted else 'duplicate'}")
+    finally:
+        store.close()
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1604,6 +1660,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-equities", action="store_true", help="skip equity index regime inputs")
     p.add_argument("--out", default="")
     p.set_defaults(func=cmd_aoying_score)
+
+    p = sub.add_parser("derivatives", help="liquidation and basis forced-flow data")
+    p.add_argument("symbols", nargs="?", default="BTC,ETH,SOL,HYPE,XRP,DOGE")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--liquidation-limit", type=int, default=100)
+    p.add_argument("--emit-event", action="store_true")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_derivatives)
 
     p = sub.add_parser("regime", help="classify regime/liquidity for event trading")
     p.add_argument("--no-equities", action="store_true")

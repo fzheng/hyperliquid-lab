@@ -64,6 +64,8 @@ def parse_hyperliquid_contexts(meta: dict, contexts: list[dict]) -> list[dict]:
                 # attention is arriving faster than leverage is parked.
                 "turnover": day_volume / oi_notional if oi_notional > 0 else 0.0,
                 "funding_annualized": _f(ctx.get("funding")) * 24 * 365,
+                "oracle_px": _f(ctx.get("oraclePx")),
+                "premium": _f(ctx.get("premium")),
             }
         )
     return rows
