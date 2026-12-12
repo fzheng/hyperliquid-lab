@@ -39,6 +39,9 @@ python -m event_radar fomc-calendar
 python -m event_radar exchange-announcements --days 14
 python -m event_radar hyperliquid-universe
 
+# 熬鹰热点雷达：事件速度/来源广度 + Hyperliquid 全市场成交量/换手/funding 热度
+python -m event_radar attention --hours 6 --limit 20
+
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 

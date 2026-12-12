@@ -7,6 +7,13 @@ from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
 from event_radar.alerts import alert_cluster_key, alert_decision, build_alert, dispatch_alert
+from event_radar.attention import (
+    build_attention,
+    event_attention,
+    market_heat,
+    parse_hyperliquid_contexts,
+    render_attention,
+)
 from event_radar.daily import render_daily_report
 from event_radar.exchanges import parse_binance_articles, parse_okx_announcements
 from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
@@ -555,6 +562,67 @@ class EventRadarTests(unittest.TestCase):
         self.assertTrue(
             any("costs" in blocker for blocker in blocked["gates"]["blockers"])
         )
+
+    def test_attention_radar_velocity_and_market_heat(self):
+        now = utcnow()
+        events = []
+        # Normally-quiet name: 3 fresh mentions from 3 sources, no baseline.
+        for i, source in enumerate(["Exchange", "News wire", "X webhook"]):
+            events.append(
+                Event(
+                    source=source,
+                    title=f"HOT listing event {i}",
+                    published_at=iso(now - timedelta(minutes=30 + i)),
+                    entities=["HOT"],
+                    credibility=0.9,
+                    surprise=0.8,
+                )
+            )
+        # Perennial name: mentioned at the same rate in baseline and recent.
+        for hours_ago in (1, 7, 13, 19, 25, 31, 37, 43):
+            events.append(
+                Event(
+                    source="News wire",
+                    title="BTC routine mention",
+                    published_at=iso(now - timedelta(hours=hours_ago)),
+                    entities=["BTC"],
+                    credibility=0.6,
+                    surprise=0.3,
+                )
+            )
+        attention = event_attention(events, now=now)
+        self.assertGreater(attention["HOT"]["total"], attention["BTC"]["total"])
+        self.assertGreaterEqual(attention["HOT"]["velocity_ratio"], 2.0)
+        self.assertEqual(attention["HOT"]["distinct_sources"], 3)
+
+        meta = {"universe": [{"name": "HOT"}, {"name": "DEAD", "isDelisted": True}]}
+        contexts = [
+            {
+                "markPx": "2.0",
+                "prevDayPx": "1.6",
+                "openInterest": "1000000",
+                "dayNtlVlm": "6000000",
+                "funding": "0.001",
+            },
+            {"markPx": "1", "prevDayPx": "1", "openInterest": "1", "dayNtlVlm": "1", "funding": "0"},
+        ]
+        rows = parse_hyperliquid_contexts(meta, contexts)
+        self.assertEqual([r["symbol"] for r in rows], ["HOT"])  # delisted excluded
+        self.assertAlmostEqual(rows[0]["turnover"], 3.0)
+        self.assertGreater(market_heat(rows[0])["total"], 20.0)
+
+        ranked = build_attention(
+            events,
+            market_rows=rows,
+            previous_market={"HOT": {"open_interest_notional": 1_000_000.0}},
+            now=now,
+        )
+        self.assertEqual(ranked[0]["symbol"], "HOT")
+        self.assertAlmostEqual(ranked[0]["oi_change_pct"], 1.0)
+        # BTC has events but no market row: flagged unknown, not zeroed out.
+        btc = next(r for r in ranked if r["symbol"] == "BTC")
+        self.assertTrue(any("market" in u for u in btc["unknowns"]))
+        self.assertIn("not a trade recommendation", render_attention(ranked))
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

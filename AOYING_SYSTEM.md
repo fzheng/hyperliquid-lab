@@ -102,6 +102,7 @@ AI 不负责：
 
 - `event_radar/`：事件存储、评分、传导、票据、outcome、验证登记
 - `event_radar/universe.py`：熬鹰系统默认 universe
+- `event_radar/attention.py`：热点/注意力/换手雷达（事件速度与来源广度 0-60 + Hyperliquid 全市场热度 0-40；无市场数据时标 unknown，不当作零热度）
 - `event_radar/positioning.py`：期权/OI/short 定位证据
 - `event_radar/validation.py`：试验登记和 promotion gates
 - `hyperliquid-lab` 主项目：paper/live 骨架、风控、数据收集；live 仍需显式确认和硬护栏
@@ -110,7 +111,7 @@ AI 不负责：
 
 后续功能按这个顺序判断价值：
 
-1. 热点/注意力/成交量雷达
+1. 热点/注意力/成交量雷达（v1 已落地：`attention` 命令；股票侧成交量热度待接）
 2. 熬鹰事件评分模型
 3. 传导链和二阶资产发现
 4. regime / liquidity 判断

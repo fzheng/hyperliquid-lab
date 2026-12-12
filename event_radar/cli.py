@@ -8,6 +8,13 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .alerts import alert_decision, build_alert, dispatch_alert, render_alert
+from .attention import (
+    build_attention,
+    fetch_hyperliquid_contexts,
+    load_market_state,
+    render_attention,
+    save_market_state,
+)
 from .daily import render_daily_report
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
@@ -236,6 +243,42 @@ def cmd_universe(args) -> int:
         "Crypto event beta is discovered dynamically from exchange announcements, "
         "Hyperliquid universe diffs, funding/OI anomalies, news, and X."
     )
+    return 0
+
+
+def cmd_attention(args) -> int:
+    store = _store(args)
+    try:
+        events = store.recent_events(limit=2000)
+    finally:
+        store.close()
+    market_rows = None
+    previous = {}
+    if not args.no_market:
+        state_path = Path(args.state) if args.state else PROJECT_ROOT / "data" / "attention_market_state.json"
+        previous = load_market_state(state_path)
+        try:
+            market_rows = fetch_hyperliquid_contexts()
+        except Exception as exc:
+            print(f"market heat unavailable ({exc}); ranking on event attention only")
+            market_rows = None
+        if market_rows is not None:
+            save_market_state(state_path, market_rows)
+    ranked = build_attention(
+        events,
+        market_rows=market_rows,
+        previous_market=previous,
+        recent_hours=args.hours,
+        baseline_hours=args.baseline_hours,
+        limit=args.limit,
+    )
+    text = render_attention(ranked, recent_hours=args.hours)
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
     return 0
 
 
@@ -1129,6 +1172,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("universe", help="show Aoying-system default universe")
     p.set_defaults(func=cmd_universe)
+
+    p = sub.add_parser(
+        "attention",
+        help="Aoying hot-event radar: event velocity/breadth + live market heat",
+    )
+    p.add_argument("--hours", type=float, default=6.0, help="recent event window")
+    p.add_argument("--baseline-hours", type=float, default=42.0)
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--no-market", action="store_true", help="skip Hyperliquid market heat")
+    p.add_argument("--state", default="", help="market snapshot state path for OI deltas")
+    p.add_argument("--out", default="", help="also write the report to this markdown path")
+    p.set_defaults(func=cmd_attention)
 
     p = sub.add_parser("sources", help="list configured feeds")
     p.add_argument("--source-file")
