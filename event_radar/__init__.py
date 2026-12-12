@@ -16,4 +16,5 @@ __all__ = [
     "earnings",
     "reactions",
     "outcomes",
+    "newsflow",
 ]

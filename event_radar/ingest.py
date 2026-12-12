@@ -23,6 +23,7 @@ class Source:
     credibility: float = 0.6
     enabled: bool = True
     note: str = ""
+    limit: int | None = None
 
 
 def default_sources() -> list[Source]:
@@ -54,7 +55,7 @@ def _child_text(node: ET.Element, names: tuple[str, ...]) -> str:
 
 def normalize_event(event: Event) -> Event:
     text = f"{event.title} {event.body}"
-    if not event.entities:
+    if not event.entities and not event.metadata.get("entities_locked"):
         event.entities = match_entities(text)
     lower = text.lower()
     # The publisher is not automatically the tradable subject.  A routine Fed
@@ -100,6 +101,34 @@ def parse_feed(xml_text: str, source: Source, limit: int = 40) -> list[Event]:
         body = _child_text(item, ("description", "summary", "content"))
         url = _child_text(item, ("link", "guid", "id"))
         published = _child_text(item, ("pubdate", "published", "updated", "date")) or iso(utcnow())
+        surprise = 0.42
+        direction = 0
+        priced_in = 0.45
+        entities: list[str] = []
+        metadata: dict = {"feed_url": source.url}
+        if source.source_type == "news_rss":
+            # Headlines are attention flow, not primary evidence.  Match
+            # entities from the title only, start from low surprise unless
+            # market-moving keywords are present, and assume more is priced in.
+            from .newsflow import keyword_signals
+
+            surprise, direction, hits = keyword_signals(title)
+            surprise = clamp(surprise - 0.18, 0.05, 0.9)
+            priced_in = 0.65
+            if not hits:
+                surprise = min(surprise, 0.12)
+                priced_in = 0.8
+            entities = match_entities(title)
+            metadata.update(
+                {"entities_locked": True, "keyword_hits": hits, "headline_only": True}
+            )
+            lower_title = title.lower()
+            if any(
+                term in lower_title
+                for term in ("stocks that", "things to know", "what to watch", "here's what")
+            ):
+                surprise = min(surprise, 0.18)
+                priced_in = 0.8
         event = Event(
             source=source.name,
             source_type=source.source_type,
@@ -107,9 +136,12 @@ def parse_feed(xml_text: str, source: Source, limit: int = 40) -> list[Event]:
             body=body,
             url=url,
             published_at=published,
+            entities=entities,
             credibility=source.credibility,
-            priced_in=0.45,
-            metadata={"feed_url": source.url},
+            surprise=surprise,
+            priced_in=priced_in,
+            direction=direction,
+            metadata=metadata,
         )
         events.append(normalize_event(event))
     return events
@@ -142,13 +174,30 @@ def ingest_sources(
             results.append({"source": source.name, "status": "disabled", "new": 0, "seen": 0})
             continue
         try:
-            events = parse_feed(fetch_text(source.url), source, limit=limit_per_source)
+            limit = source.limit if source.limit is not None else limit_per_source
+            events = parse_feed(fetch_text(source.url), source, limit=limit)
             new_count = 0
+            duplicate_count = 0
+            # Local import avoids a module cycle: newsflow imports normalize_event.
+            from .newsflow import is_near_duplicate
+
+            recent = store.recent_events(limit=300)
             for event in events:
+                if source.source_type == "news_rss" and is_near_duplicate(event, recent):
+                    duplicate_count += 1
+                    continue
                 inserted, _ = store.upsert_event(event)
                 new_count += int(inserted)
+                if inserted:
+                    recent.insert(0, event)
             results.append(
-                {"source": source.name, "status": "ok", "new": new_count, "seen": len(events)}
+                {
+                    "source": source.name,
+                    "status": "ok",
+                    "new": new_count,
+                    "seen": len(events),
+                    "near_duplicates": duplicate_count,
+                }
             )
         except Exception as exc:  # keep one bad feed from killing the radar
             results.append(

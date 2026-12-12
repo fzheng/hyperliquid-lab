@@ -85,6 +85,31 @@ JSONL 每行一个事件对象，字段与 `event_radar.models.Event` 一致：
 python -m event_radar import-jsonl data/events.jsonl
 ```
 
+## X / 新闻事件流
+
+新闻 RSS 已默认接入 CNBC Top News、CNBC Markets、MarketWatch Top Stories、CoinDesk；每源默认最多 20 条，标题高度相似的近重复新闻会被聚类掉。新闻只是 headline flow，交易前仍要回 SEC、公司 IR、Fed 等一手源核对。
+
+X 没有官方 API 凭据时，用本地 webhook 接收外部自动化工具推送的帖子。先在本地 `.env` 设置随机共享密钥，不要提交：
+
+```bash
+EVENT_RADAR_WEBHOOK_TOKEN=replace-with-a-long-random-string
+python -m event_radar webhook --host 127.0.0.1 --port 8787
+```
+
+然后 POST 到 `http://127.0.0.1:8787/events`，header 带 `X-Event-Radar-Token: ...` 或 `Authorization: Bearer ...`：
+
+```json
+{"id":"123","author_username":"elonmusk","text":"Tesla raises guidance after record revenue","created_at":"2026-12-12T13:45:00Z"}
+```
+
+也支持批量 JSON 数组，以及离线导入：
+
+```bash
+python -m event_radar import-payloads data/x_payloads.jsonl
+```
+
+作者可信度有起始先验，可在本地 `data/author_credibility.json` 覆盖，例如 `{"elonmusk":0.72,"reuters":0.88}`。关键词会给 surprise/direction 先验，但这只是注意力排序，不是事实核查。不要把 webhook 直接暴露到公网；需要远程推送时先加反向代理、TLS 和 token。
+
 ## 演示数据
 
 ```bash
@@ -112,6 +137,8 @@ python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 
 - SEC EDGAR submissions API：ticker → CIK 映射缓存、8-K/10-Q/10-K、Item 代码、accession、acceptance time、原文链接；请求间隔至少 0.15 秒，低于 SEC 10 req/s 上限
 - Nasdaq 财报日历：未来事件单独存 `calendar_events` 表，不混进已发生事件评分；默认 watchlist 为 NVDA、AVGO、MU、SNDK、MSFT、META、AMZN、GOOGL、TSLA、COIN、MSTR
 - 价格反应：Hyperliquid 公开 K 线或 OHLCV CSV，计算事件后 1/5/15/60/240/1440 分钟收益、24 小时最大上冲/回撤、60 分钟成交量比和 priced-in 启发式估计；反应单独存 `reactions` 表，不改写原始事件的首次观测评分
+- 新闻 RSS：CNBC、MarketWatch、CoinDesk headline flow，带近重复标题聚类
+- X/news webhook：本地 token 保护的 HTTP 接收器、批量 payload、JSONL 导入、作者可信度先验和关键词 surprise/direction 先验
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。
@@ -130,7 +157,7 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 下一步最值得加的不是更多指标，而是：
 
 1. 宏观日历、交易所上币/下币公告。
-2. X/新闻 webhook 或 API，按发布分钟入库，保留原始文本和作者可信度。
+2. X 官方 API 或可信数据商接入；当前 webhook 需要外部自动化工具把帖子推进来。
 3. 期权流、short interest、借币费率、链上大额转账。
 4. 股票分钟级价格源：当前股票反应需要导入 OHLCV CSV；接券商/数据商后可自动拉取。
 5. 用真实票据结果校准 priced-in 启发式和评分权重；样本少时只修流程泄漏，不拟合噪声。

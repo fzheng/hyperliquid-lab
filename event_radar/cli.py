@@ -17,6 +17,7 @@ from .ingest import (
     normalize_event,
 )
 from .models import Event, iso, parse_dt, utcnow
+from .newsflow import ingest_payload, run_webhook_server
 from .outcomes import (
     OUTCOME_STATUSES,
     TERMINAL_STATUSES,
@@ -77,9 +78,14 @@ def cmd_ingest(args) -> int:
     store = _store(args)
     try:
         for result in ingest_sources(store, load_sources(args.source_file), args.limit):
+            extra = (
+                f" near_duplicates={result['near_duplicates']}"
+                if result.get("near_duplicates")
+                else ""
+            )
             print(
                 f"{result['source']}: {result['status']}; "
-                f"new={result['new']} seen={result['seen']}"
+                f"new={result['new']} seen={result['seen']}{extra}"
             )
     finally:
         store.close()
@@ -110,6 +116,36 @@ def cmd_add_event(args) -> int:
         inserted, score = store.upsert_event(event)
         print("inserted" if inserted else "duplicate; first observed copy kept")
         _print_event(event, score)
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_import_payloads(args) -> int:
+    store = _store(args)
+    try:
+        seen = inserted = near_duplicates = 0
+        for line in Path(args.path).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            payload = json.loads(line)
+            payloads = payload if isinstance(payload, list) else [payload]
+            for item in payloads:
+                event, was_inserted, status = ingest_payload(store, item)
+                seen += 1
+                inserted += int(was_inserted)
+                near_duplicates += int(status == "near_duplicate")
+                print(status, event.id[:10], event.title)
+        print(f"payloads seen={seen} inserted={inserted} near_duplicates={near_duplicates}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_webhook(args) -> int:
+    store = _store(args)
+    try:
+        run_webhook_server(store, host=args.host, port=args.port, token=args.token or None)
     finally:
         store.close()
     return 0
@@ -629,6 +665,22 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("import-jsonl", help="import events from JSONL")
     p.add_argument("path")
     p.set_defaults(func=cmd_import_jsonl)
+
+    p = sub.add_parser(
+        "import-payloads", help="import X/news webhook payloads from JSONL"
+    )
+    p.add_argument("path")
+    p.set_defaults(func=cmd_import_payloads)
+
+    p = sub.add_parser("webhook", help="run local X/news webhook receiver")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8787)
+    p.add_argument(
+        "--token",
+        default="",
+        help="shared secret; default reads EVENT_RADAR_WEBHOOK_TOKEN from .env/environment",
+    )
+    p.set_defaults(func=cmd_webhook)
 
     p = sub.add_parser("market-snapshot", help="read Hyperliquid public funding/OI state")
     p.add_argument("--coins", default="BTC,ETH,SOL,HYPE")

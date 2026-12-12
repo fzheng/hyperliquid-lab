@@ -19,7 +19,8 @@ class EventStore:
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.db_path)
+        # Webhook handler threads share this store; SQLite serializes writes.
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._init_schema()
 
@@ -145,6 +146,12 @@ class EventStore:
             (Event.from_dict(json.loads(r["payload"])), Score(**json.loads(r["score_payload"])))
             for r in rows
         ]
+
+    def recent_events(self, limit: int = 300) -> list[Event]:
+        rows = self.conn.execute(
+            "SELECT * FROM events ORDER BY published_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [Event.from_dict(json.loads(row["payload"])) for row in rows]
 
     def upsert_calendar_event(self, calendar_event) -> bool:
         """Insert or refresh a future calendar item.

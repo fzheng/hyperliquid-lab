@@ -7,6 +7,7 @@ from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
 from event_radar.models import Event, Ticket, iso, utcnow
+from event_radar.newsflow import event_from_payload, is_near_duplicate
 from event_radar.outcomes import build_outcome, review_outcomes
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
@@ -266,6 +267,29 @@ class EventRadarTests(unittest.TestCase):
         self.assertEqual(review["tickets_with_outcomes"], 1)
         self.assertEqual(review["status_counts"], {"skipped": 1})
         self.assertEqual(review["skip_reasons"], ["gap above pass level"])
+
+    def test_x_payload_normalization_and_near_duplicate(self):
+        event = event_from_payload(
+            {
+                "id": "123",
+                "author_username": "elonmusk",
+                "text": "Tesla raises guidance after record revenue",
+                "created_at": iso(utcnow()),
+            }
+        )
+        self.assertEqual(event.url, "https://x.com/elonmusk/status/123")
+        self.assertIn("TSLA", event.entities)
+        self.assertEqual(event.direction, 1)
+        self.assertGreater(event.credibility, 0.7)
+        duplicate = event_from_payload(
+            {
+                "id": "124",
+                "author_username": "cnbc",
+                "text": "Tesla raises guidance after record revenue today",
+                "created_at": iso(utcnow()),
+            }
+        )
+        self.assertIsNotNone(is_near_duplicate(duplicate, [event]))
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
