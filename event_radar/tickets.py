@@ -179,7 +179,9 @@ def render_ticket(ticket: Ticket) -> str:
     return "\n".join(lines)
 
 
-def render_report(events: list[tuple[Event, Score]], tickets: list[Ticket]) -> str:
+def render_report(
+    events: list[tuple[Event, Score]], tickets: list[Ticket], calendar_events=None
+) -> str:
     lines = [
         "# Event Radar Report",
         "",
@@ -209,7 +211,15 @@ def render_report(events: list[tuple[Event, Score]], tickets: list[Ticket]) -> s
         if event.url:
             lines.append(f"- URL: {event.url}")
         lines.append("")
-    lines.extend(["## Trade tickets", ""])
+    lines.extend(["## Upcoming earnings calendar", ""])
+    if not calendar_events:
+        lines.append("No upcoming earnings calendar entries stored.")
+    for item in calendar_events or []:
+        lines.append(
+            f"- {item.event_date} · {item.timing} · **{item.symbol}** · {item.title} · "
+            f"EPS forecast {item.eps_forecast or 'n/a'} · {item.source}"
+        )
+    lines.extend(["", "## Trade tickets", ""])
     if not tickets:
         lines.append("No tickets yet.")
     for ticket in tickets:

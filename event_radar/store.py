@@ -54,6 +54,17 @@ class EventStore:
             );
             CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, created_at DESC);
 
+            CREATE TABLE IF NOT EXISTS calendar_events (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                event_date TEXT NOT NULL,
+                timing TEXT NOT NULL,
+                source TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_calendar_date ON calendar_events(event_date, symbol);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -116,6 +127,55 @@ class EventStore:
             (Event.from_dict(json.loads(r["payload"])), Score(**json.loads(r["score_payload"])))
             for r in rows
         ]
+
+    def upsert_calendar_event(self, calendar_event) -> bool:
+        """Insert or refresh a future calendar item.
+
+        Unlike occurred events, calendar entries are forecasts and may move;
+        refreshing them is correct, while observed_at in the payload records
+        the latest check.
+        """
+        existing = self.conn.execute(
+            "SELECT id FROM calendar_events WHERE id = ?", (calendar_event.id,)
+        ).fetchone()
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO calendar_events
+            (id, symbol, event_date, timing, source, observed_at, payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                calendar_event.id,
+                calendar_event.symbol,
+                calendar_event.event_date,
+                calendar_event.timing,
+                calendar_event.source,
+                calendar_event.observed_at,
+                json.dumps(calendar_event.to_dict(), ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+        return existing is None
+
+    def list_calendar_events(
+        self, start_date: str | None = None, end_date: str | None = None, limit: int = 100
+    ):
+        from .earnings import CalendarEvent
+
+        clauses = []
+        params: list = []
+        if start_date:
+            clauses.append("event_date >= ?")
+            params.append(start_date)
+        if end_date:
+            clauses.append("event_date <= ?")
+            params.append(end_date)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            f"SELECT * FROM calendar_events {where} ORDER BY event_date, timing, symbol LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        return [CalendarEvent.from_dict(json.loads(row["payload"])) for row in rows]
 
     def save_ticket(self, ticket: Ticket) -> Ticket:
         self.conn.execute(

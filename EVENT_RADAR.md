@@ -21,6 +21,14 @@ python -m event_radar sources
 python -m event_radar ingest
 python -m event_radar market-snapshot --coins BTC,ETH,SOL,HYPE --min-funding 0.50
 
+# SEC EDGAR：先设置真实联系标识，再拉 watchlist 的 8-K（也可加 10-Q/10-K）
+export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
+python -m event_radar sec-filings --forms 8-K,10-Q,10-K --days 14
+
+# 财报日历：默认只保留 watchlist；--all 保留全部公司
+python -m event_radar earnings-calendar --days 14
+python -m event_radar calendar --days 30
+
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
@@ -75,10 +83,10 @@ python -m event_radar --db data/event_radar_demo.db report
 ## 持续监控
 
 ```bash
-python -m event_radar watch --interval 300 --min-score 60
+python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 14
 ```
 
-它会轮询已启用 RSS 和 Hyperliquid 公开 funding/OI，只打印新高分事件。生产化时应放到独立进程，并加告警去重、数据过期检查和失败重试上限。
+它会轮询已启用 RSS 和 Hyperliquid 公开 funding/OI，只打印新高分事件；加 `--sec` 后同时轮询 SEC EDGAR，加 `--earnings-days` 后刷新财报日历。Nasdaq 日历接口较慢，生产化时建议把财报日历降到每日刷新，不要每五分钟拉 14 天。生产化时应放到独立进程，并加告警去重、数据过期检查和失败重试上限。
 
 ## 数据源与扩展顺序
 
@@ -87,26 +95,30 @@ python -m event_radar watch --interval 300 --min-score 60
 - Federal Reserve 官方 RSS（press releases、monetary policy、speeches）
 - EIA Today in Energy 官方 RSS
 - Hyperliquid 公开 `metaAndAssetCtxs`：funding、OI、mark、成交量；只读，不碰账户和订单
+- SEC EDGAR submissions API：ticker → CIK 映射缓存、8-K/10-Q/10-K、Item 代码、accession、acceptance time、原文链接；请求间隔至少 0.15 秒，低于 SEC 10 req/s 上限
+- Nasdaq 财报日历：未来事件单独存 `calendar_events` 表，不混进已发生事件评分；默认 watchlist 为 NVDA、AVGO、MU、SNDK、MSFT、META、AMZN、GOOGL、TSLA、COIN、MSTR
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。
 
-SEC 8-K Atom 也已写进默认源但默认禁用。启用前先设置符合 SEC fair-access 要求的真实联系标识：
+SEC EDGAR 需要先设置符合 fair-access 要求的真实联系标识。不要把填好的邮箱提交进 git：
 
 ```bash
-export EVENT_RADAR_USER_AGENT="Your Name your-email@example.com"
+export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
+python -m event_radar sec-filings --tickers NVDA,AVGO,MU --forms 8-K --days 14
 ```
 
-然后复制 `event_radar/default_sources.json` 为自己的源文件，把 SEC 的 `enabled` 改为 `true`，用 `--source-file` 传入。
+8-K Item 会映射成事件标签和 surprise 先验：2.02 是财报，4.02 是 prior financial statements non-reliance，1.03 是 bankruptcy，3.01 是 delisting，5.02 是高管/董事变动。方向默认未知，只有明确负面 Item 才给 bearish 先验；财报好坏仍要读 exhibit 和价格反应，不能只看 Item 代码。
+
+Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可用性可能变；EPS forecast 等数值只作日历上下文，交易前要回公司 IR/SEC 原文核对。2026-12-12 实测 watchlist 未来 12 天只有 MU 在 2026-12-17 盘后财报。
 
 下一步最值得加的不是更多指标，而是：
 
-1. SEC EDGAR 公司 CIK 映射 + 8-K/10-Q/10-K 发布时间与 accession 去重。
-2. 财报日历、宏观日历、交易所上币/下币公告。
-3. X/新闻 webhook 或 API，按发布分钟入库，保留原始文本和作者可信度。
-4. 期权流、short interest、借币费率、链上大额转账。
-5. 价格反应模块：事件后 1/5/15/60 分钟收益、成交量、跳空和回撤，用来估计 `priced_in`，而不是靠感觉填。
-6. 票据结果回填：是否触发、实际成交、滑点、最大浮盈/浮亏、退出原因、跳过原因。
+1. 宏观日历、交易所上币/下币公告。
+2. X/新闻 webhook 或 API，按发布分钟入库，保留原始文本和作者可信度。
+3. 期权流、short interest、借币费率、链上大额转账。
+4. 价格反应模块：事件后 1/5/15/60 分钟收益、成交量、跳空和回撤，用来估计 `priced_in`，而不是靠感觉填。
+5. 票据结果回填：是否触发、实际成交、滑点、最大浮盈/浮亏、退出原因、跳过原因。
 
 ## 评分与纪律
 

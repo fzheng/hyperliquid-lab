@@ -3,9 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
+from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
 from .ingest import (
     hyperliquid_market_events,
@@ -15,6 +16,7 @@ from .ingest import (
     normalize_event,
 )
 from .models import Event, iso, utcnow
+from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
 
@@ -113,6 +115,90 @@ def cmd_market_snapshot(args) -> int:
             inserted, score = store.upsert_event(event)
             print("inserted" if inserted else "duplicate this hour")
             _print_event(event, score)
+    finally:
+        store.close()
+    return 0
+
+
+def _parse_csv(value: str) -> list[str]:
+    return [item.strip().upper() for item in value.split(",") if item.strip()]
+
+
+def cmd_sec_filings(args) -> int:
+    tickers = _parse_csv(args.tickers) if args.tickers else None
+    forms = set(_parse_csv(args.forms))
+    try:
+        events, results = fetch_sec_events(
+            tickers=tickers,
+            forms=forms,
+            days=args.days,
+            limit_per_ticker=args.limit_per_ticker,
+            refresh_tickers=args.refresh_tickers,
+        )
+    except SecConfigurationError as exc:
+        print(str(exc))
+        return 2
+    store = _store(args)
+    try:
+        for result in results:
+            cik = f" CIK={result['cik']}" if result.get("cik") else ""
+            print(f"{result['ticker']}: {result['status']}; filings={result['events']}{cik}")
+        inserted = 0
+        for event in events:
+            was_inserted, score = store.upsert_event(event)
+            inserted += int(was_inserted)
+            print("inserted" if was_inserted else "duplicate; first observed copy kept")
+            _print_event(event, score)
+        print(f"SEC filings seen={len(events)} inserted={inserted}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_earnings_calendar(args) -> int:
+    start = date.fromisoformat(args.start) if args.start else date.today()
+    tickers = _parse_csv(args.tickers) if args.tickers else None
+    events, results = fetch_earnings_calendar(
+        start=start,
+        days=args.days,
+        tickers=tickers,
+        include_all=args.all,
+    )
+    store = _store(args)
+    try:
+        for result in results:
+            print(
+                f"{result['date']}: {result['status']}; seen={result['seen']} kept={result['kept']}"
+            )
+        inserted = 0
+        for event in events:
+            inserted += int(store.upsert_calendar_event(event))
+            print(
+                f"{event.event_date} {event.timing:13} {event.symbol:8} "
+                f"{event.company_name} | {event.fiscal_quarter_ending} | "
+                f"EPS forecast {event.eps_forecast or 'n/a'} ({event.estimates_count or '0'} est.)"
+            )
+        print(f"Earnings calendar kept={len(events)} inserted={inserted} refreshed={len(events)-inserted}")
+        if not args.all and not tickers:
+            print(f"Watchlist: {', '.join(DEFAULT_WATCHLIST)}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_calendar(args) -> int:
+    store = _store(args)
+    try:
+        start = args.start or date.today().isoformat()
+        end = (date.fromisoformat(start) + timedelta(days=args.days)).isoformat()
+        events = store.list_calendar_events(start, end, args.limit)
+        if not events:
+            print("No calendar events stored in that range. Run earnings-calendar first.")
+        for event in events:
+            print(
+                f"{event.event_date} {event.timing:13} {event.symbol:8} "
+                f"{event.title} | EPS forecast {event.eps_forecast or 'n/a'} | {event.source}"
+            )
     finally:
         store.close()
     return 0
@@ -246,9 +332,13 @@ def cmd_journal(args) -> int:
 def cmd_report(args) -> int:
     store = _store(args)
     try:
+        today = date.today()
         report = render_report(
             store.list_events(args.min_score, args.limit),
             store.list_tickets(limit=args.limit),
+            calendar_events=store.list_calendar_events(
+                today.isoformat(), (today + timedelta(days=30)).isoformat(), args.limit
+            ),
         )
     finally:
         store.close()
@@ -336,6 +426,20 @@ def cmd_watch(args) -> int:
                         store.upsert_event(event)
                 except Exception as exc:
                     print(f"market snapshot error: {exc}")
+                if args.sec:
+                    try:
+                        sec_events, _ = fetch_sec_events(days=args.sec_days, limit_per_ticker=5)
+                        for event in sec_events:
+                            store.upsert_event(event)
+                    except Exception as exc:
+                        print(f"SEC filings error: {exc}")
+                if args.earnings_days > 0:
+                    try:
+                        calendar_events, _ = fetch_earnings_calendar(days=args.earnings_days)
+                        for item in calendar_events:
+                            store.upsert_calendar_event(item)
+                    except Exception as exc:
+                        print(f"earnings calendar error: {exc}")
                 for event, score in store.list_events(args.min_score, 50):
                     if event.id not in seen:
                         seen.add(event.id)
@@ -390,6 +494,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coins", default="BTC,ETH,SOL,HYPE")
     p.add_argument("--min-funding", type=float, default=0.50, help="annualized absolute threshold")
     p.set_defaults(func=cmd_market_snapshot)
+
+    p = sub.add_parser("sec-filings", help="ingest SEC EDGAR filings for watchlist tickers")
+    p.add_argument("--tickers", default="", help="comma-separated; blank = default equity watchlist")
+    p.add_argument("--forms", default="8-K", help="comma-separated forms, e.g. 8-K,10-Q,10-K")
+    p.add_argument("--days", type=int, default=14)
+    p.add_argument("--limit-per-ticker", type=int, default=10)
+    p.add_argument("--refresh-tickers", action="store_true")
+    p.set_defaults(func=cmd_sec_filings)
+
+    p = sub.add_parser("earnings-calendar", help="fetch Nasdaq earnings calendar into calendar table")
+    p.add_argument("--start", default="", help="YYYY-MM-DD; default today")
+    p.add_argument("--days", type=int, default=14)
+    p.add_argument("--tickers", default="", help="comma-separated; blank = default equity watchlist")
+    p.add_argument("--all", action="store_true", help="keep every company, not just watchlist")
+    p.set_defaults(func=cmd_earnings_calendar)
+
+    p = sub.add_parser("calendar", help="list stored upcoming calendar events")
+    p.add_argument("--start", default="", help="YYYY-MM-DD; default today")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--limit", type=int, default=100)
+    p.set_defaults(func=cmd_calendar)
 
     p = sub.add_parser("list", help="list scored events")
     p.add_argument("--min-score", type=float, default=0.0)
@@ -447,6 +572,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=40)
     p.add_argument("--min-score", type=float, default=60.0)
     p.add_argument("--min-funding", type=float, default=0.50)
+    p.add_argument("--sec", action="store_true", help="also poll SEC EDGAR filings")
+    p.add_argument("--sec-days", type=int, default=3)
+    p.add_argument(
+        "--earnings-days",
+        type=int,
+        default=0,
+        help="also refresh Nasdaq earnings calendar for N days; 0 disables",
+    )
     p.set_defaults(func=cmd_watch)
     return parser
 

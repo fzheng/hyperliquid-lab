@@ -1,12 +1,14 @@
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
+from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
 from event_radar.models import Event, iso, utcnow
 from event_radar.scoring import score_event
+from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
 from event_radar.store import EventStore
 from event_radar.tickets import create_ticket, size_position, validate_ticket
 
@@ -123,6 +125,70 @@ class EventRadarTests(unittest.TestCase):
         self.assertNotIn("FED", event.entities)
         self.assertIn("routine", event.tags)
         self.assertLess(score_event(event).total, 45)
+
+    def test_sec_8k_items_become_scored_events(self):
+        submissions = {
+            "filings": {
+                "recent": {
+                    "accessionNumber": ["0001045810-26-000001"],
+                    "filingDate": ["2026-12-11"],
+                    "reportDate": ["2026-12-11"],
+                    "acceptanceDateTime": ["2026-12-11T21:05:00.000Z"],
+                    "form": ["8-K"],
+                    "items": ["2.02,9.01"],
+                    "primaryDocument": ["nvda-20261211.htm"],
+                    "primaryDocDescription": ["8-K"],
+                    "isXBRL": [1],
+                    "isInlineXBRL": [1],
+                }
+            }
+        }
+        events = filing_events_from_submissions(
+            "NVDA", "NVIDIA CORP", 1045810, submissions, forms={"8-K"}
+        )
+        self.assertEqual(len(events), 1)
+        self.assertIn("earnings/results of operations", events[0].title)
+        self.assertIn("earnings", events[0].tags)
+        self.assertEqual(events[0].metadata["accession_number"], "0001045810-26-000001")
+        self.assertIn("/Archives/edgar/data/1045810/000104581026000001/", events[0].url)
+
+    def test_sec_user_agent_requires_real_contact(self):
+        with self.assertRaises(SecConfigurationError):
+            sec_user_agent("event-radar local research")
+        self.assertEqual(
+            sec_user_agent("Feng Research feng@example.org"),
+            "Feng Research feng@example.org",
+        )
+
+    def test_nasdaq_earnings_parse_and_calendar_store(self):
+        payload = {
+            "data": {
+                "asOf": "Thu, Dec 17, 2026",
+                "rows": [
+                    {
+                        "symbol": "MU",
+                        "name": "Micron Technology, Inc.",
+                        "time": "time-after-hours",
+                        "marketCap": "$1",
+                        "fiscalQuarterEnding": "Nov/2026",
+                        "epsForecast": "$1.00",
+                        "noOfEsts": "8",
+                        "lastYearRptDt": "12/17/2025",
+                        "lastYearEPS": "$0.50",
+                    }
+                ],
+            }
+        }
+        events = parse_nasdaq_earnings(payload, date(2026, 12, 17))
+        self.assertEqual(events[0].symbol, "MU")
+        self.assertEqual(events[0].timing, "after_hours")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EventStore(Path(tmp) / "radar.db")
+            self.assertTrue(store.upsert_calendar_event(events[0]))
+            self.assertFalse(store.upsert_calendar_event(events[0]))
+            listed = store.list_calendar_events("2026-12-01", "2026-12-31")
+            store.close()
+            self.assertEqual([event.symbol for event in listed], ["MU"])
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
