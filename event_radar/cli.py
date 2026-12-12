@@ -7,6 +7,8 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
+from .alerts import alert_decision, build_alert, dispatch_alert, render_alert
+from .daily import render_daily_report
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
 from .exchanges import fetch_exchange_announcements, hyperliquid_universe_events
@@ -715,9 +717,56 @@ def cmd_seed_demo(args) -> int:
     return 0
 
 
+def cmd_daily_report(args) -> int:
+    report_date = date.fromisoformat(args.date) if args.date else None
+    store = _store(args)
+    try:
+        report = render_daily_report(
+            store,
+            report_date=report_date,
+            tz_name=args.tz,
+            min_score=args.min_score,
+            calendar_days=args.calendar_days,
+            limit=args.limit,
+        )
+    finally:
+        store.close()
+    out = args.out
+    if not out:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        day = report_date or datetime.now(ZoneInfo(args.tz)).date()
+        out = str(PROJECT_ROOT / "data" / "reports" / f"{day.isoformat()}.md")
+    path = Path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report, encoding="utf-8")
+    print(report)
+    print(f"Wrote {path}")
+    return 0
+
+
+def cmd_alerts(args) -> int:
+    store = _store(args)
+    try:
+        alerts = store.list_alerts_between(
+            iso(utcnow() - timedelta(days=args.days)), iso(utcnow() + timedelta(minutes=1)), args.limit
+        )
+        if not alerts:
+            print("No alerts in window.")
+        for alert in alerts:
+            print(render_alert(alert))
+    finally:
+        store.close()
+    return 0
+
+
 def cmd_watch(args) -> int:
-    seen: set[str] = set()
     print("Watching feeds and Hyperliquid funding. Ctrl+C to stop. No orders will be placed.")
+    print(
+        f"Alert dedupe is persistent: min_score={args.alert_min_score} "
+        f"cooldown={args.cooldown_hours}h max_age={args.max_age_hours}h"
+    )
     try:
         while True:
             store = _store(args)
@@ -761,12 +810,47 @@ def cmd_watch(args) -> int:
                             store.upsert_event(event)
                     except Exception as exc:
                         print(f"exchange announcements error: {exc}")
-                for event, score in store.list_events(args.min_score, 50):
-                    if event.id not in seen:
-                        seen.add(event.id)
-                        _print_event(event, score)
+                sent = 0
+                suppressed = 0
+                for event, score in store.list_events(args.min_score, 100):
+                    should, reason, cluster_key = alert_decision(
+                        event,
+                        score,
+                        store,
+                        min_score=args.alert_min_score,
+                        cooldown_hours=args.cooldown_hours,
+                        max_age_hours=args.max_age_hours,
+                    )
+                    if not should:
+                        suppressed += 1
+                        if args.verbose:
+                            print(f"suppressed {event.id[:10]}: {reason}")
+                        continue
+                    alert = build_alert(event, score, cluster_key)
+                    channels = dispatch_alert(
+                        alert,
+                        store,
+                        alert_log=args.alert_log or None,
+                        webhook_url=args.alert_webhook_url or None,
+                    )
+                    sent += 1
+                    print(render_alert(alert))
+                    print(f"  channels: {', '.join(channels)} · {reason}")
+                print(f"Watch cycle complete: alerts_sent={sent} suppressed={suppressed}")
+                if args.daily_report:
+                    report = render_daily_report(store, min_score=args.min_score)
+                    from datetime import datetime
+                    from zoneinfo import ZoneInfo
+
+                    day = datetime.now(ZoneInfo("America/New_York")).date()
+                    path = PROJECT_ROOT / "data" / "reports" / f"{day.isoformat()}.md"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(report, encoding="utf-8")
+                    print(f"Daily report updated: {path}")
             finally:
                 store.close()
+            if args.once:
+                break
             time.sleep(args.interval)
     except KeyboardInterrupt:
         print("Stopped.")
@@ -1015,7 +1099,33 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also poll Binance/OKX announcements and Hyperliquid universe diffs",
     )
+    p.add_argument("--once", action="store_true", help="run one watch cycle and exit")
+    p.add_argument("--alert-min-score", type=float, default=55.0)
+    p.add_argument("--cooldown-hours", type=float, default=12.0, help="per-cluster alert cooldown")
+    p.add_argument("--max-age-hours", type=float, default=48.0, help="do not alert stale events")
+    p.add_argument("--alert-log", default="", help="append alerts as JSONL to this path")
+    p.add_argument(
+        "--alert-webhook-url",
+        default="",
+        help="POST alerts JSON here; or set EVENT_RADAR_ALERT_WEBHOOK_URL in .env",
+    )
+    p.add_argument("--daily-report", action="store_true", help="refresh today's daily report each cycle")
+    p.add_argument("--verbose", action="store_true", help="print suppressed alert reasons")
     p.set_defaults(func=cmd_watch)
+
+    p = sub.add_parser("alerts", help="list recently sent alerts")
+    p.add_argument("--days", type=float, default=7.0)
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(func=cmd_alerts)
+
+    p = sub.add_parser("daily-report", help="write a daily event-radar report")
+    p.add_argument("--date", default="", help="YYYY-MM-DD; default today in --tz")
+    p.add_argument("--tz", default="America/New_York")
+    p.add_argument("--min-score", type=float, default=45.0)
+    p.add_argument("--calendar-days", type=int, default=7)
+    p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--out", default="", help="default data/reports/<date>.md")
+    p.set_defaults(func=cmd_daily_report)
     return parser
 
 

@@ -6,6 +6,8 @@ from pathlib import Path
 from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
+from event_radar.alerts import alert_cluster_key, alert_decision, build_alert, dispatch_alert
+from event_radar.daily import render_daily_report
 from event_radar.exchanges import parse_binance_articles, parse_okx_announcements
 from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
 from event_radar.models import Event, Ticket, iso, utcnow
@@ -400,6 +402,52 @@ class EventRadarTests(unittest.TestCase):
             {"results": [{"t": 1797000000000, "o": 1, "h": 2, "l": 1, "c": 2, "v": 10}]}
         )
         self.assertEqual(polygon[0].close, 2)
+
+    def test_alert_dedupe_and_daily_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EventStore(Path(tmp) / "radar.db")
+            event = Event(
+                source="test",
+                source_type="news",
+                title="Nvidia raises guidance after record revenue",
+                published_at=iso(utcnow()),
+                entities=["NVDA"],
+                credibility=0.9,
+                surprise=0.9,
+                priced_in=0.2,
+                direction=1,
+            )
+            inserted, score = store.upsert_event(event)
+            self.assertTrue(inserted)
+            should, _reason, cluster = alert_decision(event, score, store, min_score=40)
+            self.assertTrue(should)
+            dispatch_alert(build_alert(event, score, cluster), store)
+            should, reason, _cluster = alert_decision(event, score, store, min_score=40)
+            self.assertFalse(should)
+            self.assertIn("already alerted", reason)
+
+            duplicate = Event(
+                source="other",
+                source_type="news",
+                title="Nvidia raises guidance after record revenue",
+                url="https://example.com/other",
+                published_at=iso(utcnow()),
+                entities=["NVDA"],
+                credibility=0.9,
+                surprise=0.9,
+                priced_in=0.2,
+                direction=1,
+            )
+            _inserted, dup_score = store.upsert_event(duplicate)
+            self.assertEqual(alert_cluster_key(event), alert_cluster_key(duplicate))
+            should, reason, _cluster = alert_decision(duplicate, dup_score, store, min_score=40)
+            self.assertFalse(should)
+            self.assertIn("cooldown", reason)
+
+            report = render_daily_report(store, min_score=40)
+            self.assertIn("Event Radar Daily Report", report)
+            self.assertIn("Alerts sent: 1", report)
+            store.close()
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

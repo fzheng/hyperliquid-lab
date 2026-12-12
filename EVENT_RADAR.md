@@ -136,10 +136,15 @@ python -m event_radar --db data/event_radar_demo.db report
 ## 持续监控
 
 ```bash
-python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 14
+python -m event_radar watch --interval 300 --min-score 55 --alert-min-score 55 \
+  --cooldown-hours 12 --max-age-hours 48 --sec --exchange --daily-report \
+  --alert-log data/alerts.jsonl
+python -m event_radar watch --once --min-score 55 --verbose
+python -m event_radar alerts --days 7
+python -m event_radar daily-report --tz America/New_York
 ```
 
-它会轮询已启用 RSS 和 Hyperliquid 公开 funding/OI，只打印新高分事件；加 `--sec` 后同时轮询 SEC EDGAR，加 `--earnings-days` 后刷新财报日历。Nasdaq 日历接口较慢，生产化时建议把财报日历降到每日刷新，不要每五分钟拉 14 天。生产化时应放到独立进程，并加告警去重、数据过期检查和失败重试上限。
+它会轮询已启用 RSS 和 Hyperliquid 公开 funding/OI；`--sec` 加 SEC EDGAR，`--earnings-days`/`--macro-days` 刷新日历，`--exchange` 加交易所公告。告警去重是持久化的：同一事件只告警一次，近重复标题按 entity + 关键词聚类并进入默认 12 小时 cooldown，分数跳升至少 10 分才突破 cooldown；超过 `--max-age-hours` 的旧事件不告警。重启 watch 不会重复发送已记录告警。可选 `--alert-log` 写 JSONL，`EVENT_RADAR_ALERT_WEBHOOK_URL` 或 `--alert-webhook-url` 做 JSON POST。`daily-report` 默认写 `data/reports/<date>.md`，汇总当日首次观测事件、告警、未来 7 天日历、open tickets、reactions 和 outcome review。Nasdaq 日历接口较慢，生产化时建议把日历降到每日刷新，不要每五分钟拉 14 天。
 
 ## 数据源与扩展顺序
 

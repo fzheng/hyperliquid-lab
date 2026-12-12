@@ -20,4 +20,6 @@ __all__ = [
     "macro",
     "exchanges",
     "prices",
+    "alerts",
+    "daily",
 ]

@@ -84,6 +84,18 @@ class EventStore:
             );
             CREATE INDEX IF NOT EXISTS idx_outcomes_ticket ON outcomes(ticket_id, recorded_at);
 
+            CREATE TABLE IF NOT EXISTS alerts (
+                id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                cluster_key TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                sent_at TEXT NOT NULL,
+                score REAL NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_alerts_cluster ON alerts(cluster_key, sent_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_alerts_event ON alerts(event_id, sent_at DESC);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -146,6 +158,67 @@ class EventStore:
             (Event.from_dict(json.loads(r["payload"])), Score(**json.loads(r["score_payload"])))
             for r in rows
         ]
+
+    def list_events_observed_between(
+        self, start_iso: str, end_iso: str, limit: int = 500
+    ) -> list[tuple[Event, Score]]:
+        rows = self.conn.execute(
+            """
+            SELECT * FROM events
+            WHERE observed_at >= ? AND observed_at < ?
+            ORDER BY score DESC, observed_at DESC
+            LIMIT ?
+            """,
+            (start_iso, end_iso, limit),
+        ).fetchall()
+        return [
+            (Event.from_dict(json.loads(r["payload"])), Score(**json.loads(r["score_payload"])))
+            for r in rows
+        ]
+
+    def record_alert(self, alert: dict) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO alerts
+            (id, event_id, cluster_key, channel, sent_at, score, payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                alert["id"],
+                alert["event_id"],
+                alert["cluster_key"],
+                alert["channel"],
+                alert["sent_at"],
+                alert["score"],
+                json.dumps(alert, ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def last_alert_for_cluster(self, cluster_key: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT payload FROM alerts WHERE cluster_key = ? ORDER BY sent_at DESC LIMIT 1",
+            (cluster_key,),
+        ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def alert_for_event(self, event_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT payload FROM alerts WHERE event_id = ? ORDER BY sent_at DESC LIMIT 1",
+            (event_id,),
+        ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_alerts_between(self, start_iso: str, end_iso: str, limit: int = 200) -> list[dict]:
+        rows = self.conn.execute(
+            """
+            SELECT payload FROM alerts
+            WHERE sent_at >= ? AND sent_at < ?
+            ORDER BY sent_at DESC LIMIT ?
+            """,
+            (start_iso, end_iso, limit),
+        ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
 
     def recent_events(self, limit: int = 300) -> list[Event]:
         rows = self.conn.execute(
