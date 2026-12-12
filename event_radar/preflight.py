@@ -16,6 +16,7 @@ def preflight_ticket(
     current_price: float | None = None,
     regime: dict | None = None,
     crowded: dict | None = None,
+    derivatives: dict | None = None,
     aoying: dict | None = None,
     open_tickets: list[Ticket] | None = None,
     calendar_soon: list[str] | None = None,
@@ -127,6 +128,42 @@ def preflight_ticket(
             checks.append(_check("crowded trap", "pass", f"{crowded['label']} trap {trap:.1f}"))
     else:
         checks.append(_check("crowded trap", "warn", "crowded data unavailable"))
+
+
+    if derivatives:
+        cascade = float(derivatives.get("cascade_score") or 0)
+        labels = derivatives.get("labels") or []
+        imbalance = float(derivatives.get("liquidation_imbalance") or 0)
+        basis = float(derivatives.get("basis_bps") or 0)
+        against = (ticket.side == "long" and imbalance >= 0.5) or (
+            ticket.side == "short" and imbalance <= -0.5
+        )
+        if cascade >= 75 and against:
+            checks.append(
+                _check(
+                    "derivatives cascade",
+                    "block",
+                    f"cascade {cascade:.1f} {','.join(labels)} forced flow against ticket side",
+                )
+            )
+        elif cascade >= 45 or abs(basis) >= 30:
+            checks.append(
+                _check(
+                    "derivatives cascade",
+                    "warn",
+                    f"cascade {cascade:.1f} {','.join(labels)} basis {basis:.1f}bp",
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "derivatives cascade",
+                    "pass",
+                    f"cascade {cascade:.1f} basis {basis:.1f}bp",
+                )
+            )
+    elif ticket.symbol in {"BTC", "ETH", "SOL", "HYPE", "XRP", "DOGE"}:
+        checks.append(_check("derivatives cascade", "warn", "derivatives snapshot unavailable"))
 
     cluster_risk = sum(
         other.max_risk_pct

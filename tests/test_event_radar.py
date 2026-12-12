@@ -41,6 +41,7 @@ from event_radar.store import EventStore
 from event_radar.transmission import discover_second_order, transmission_graph
 from event_radar.validation import make_run, metrics_from_r, register_experiment, walk_forward_folds
 from event_radar.tickets import create_ticket, size_position, validate_ticket
+from event_radar.xsource import events_from_x_payload, newest_id
 
 
 class EventRadarTests(unittest.TestCase):
@@ -913,6 +914,27 @@ class EventRadarTests(unittest.TestCase):
         self.assertIn("basis_discount_extreme", result["labels"])
         self.assertIn("long_liquidation_cascade", result["labels"])
         self.assertGreater(result["cascade_score"], 45)
+
+    def test_x_api_payload_events(self):
+        payload = {
+            "data": [
+                {
+                    "id": "123",
+                    "author_id": "9",
+                    "text": "$NVDA raises guidance after record revenue",
+                    "created_at": "2026-12-12T18:00:00Z",
+                    "public_metrics": {"like_count": 10},
+                    "entities": {"cashtags": [{"tag": "NVDA"}]},
+                }
+            ],
+            "includes": {"users": [{"id": "9", "username": "example"}]},
+            "meta": {"newest_id": "123"},
+        }
+        events = events_from_x_payload(payload)
+        self.assertEqual(len(events), 1)
+        self.assertIn("NVDA", events[0].entities)
+        self.assertEqual(events[0].direction, 1)
+        self.assertEqual(newest_id(payload), "123")
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

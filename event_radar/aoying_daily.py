@@ -40,6 +40,16 @@ def build_aoying_daily(
         for symbol in EQUITY_EVENT_NODES
     )
     crowded = rank_crowded(crowded_rows, limit=limit)
+    derivatives = sorted(
+        [
+            snapshot
+            for by_kind in snapshots_by_symbol.values()
+            for kind, snapshot in by_kind.items()
+            if kind == "derivatives"
+        ],
+        key=lambda row: float(row.get("cascade_score") or 0),
+        reverse=True,
+    )[:limit]
 
     transmission_candidates: list[dict] = []
     seen: set[str] = set()
@@ -81,6 +91,12 @@ def build_aoying_daily(
         action_queue.append("no ticket candidate; watchlist only, no forced trade")
     if regime and regime["size_multiplier"] == 0:
         action_queue.insert(0, "regime blocks new event risk; protect capital")
+    for row in derivatives:
+        if float(row.get("cascade_score") or 0) >= 60:
+            action_queue.append(
+                f"derivatives cascade watch {row['symbol']}: {','.join(row.get('labels') or [])}; "
+                "forced flow active, do not chase without trigger/invalidation"
+            )
 
     return {
         "date": report_date.isoformat(),
@@ -88,6 +104,7 @@ def build_aoying_daily(
         "attention": attention[:limit],
         "aoying": aoying[:limit],
         "crowded": crowded,
+        "derivatives": derivatives,
         "transmission": transmission_candidates[:limit],
         "calendar": calendar[:30],
         "tickets": tickets[:limit],
@@ -160,6 +177,18 @@ def render_aoying_daily(data: dict[str, Any]) -> str:
             f"fuel {row['fuel_score']:.1f} · trap {row['trap_score']:.1f}"
         )
         lines.append(f"  {row['forced_flow']}")
+    lines.append("")
+
+    lines.extend(["## Liquidation / basis", ""])
+    if not data.get("derivatives"):
+        lines.append("- no derivatives snapshot stored; run `derivatives BTC,ETH,SOL,HYPE,XRP,DOGE`")
+    for row in data.get("derivatives") or []:
+        lines.append(
+            f"- **{row['symbol']}** cascade {float(row.get('cascade_score') or 0):.1f} · "
+            f"{','.join(row.get('labels') or [])} · basis {float(row.get('basis_bps') or 0):.1f}bp · "
+            f"liq ${float(row.get('liquidation_total_notional') or 0):,.0f} · "
+            f"imbalance {float(row.get('liquidation_imbalance') or 0):+.2f}"
+        )
     lines.append("")
 
     lines.extend(["## Quiet transmission candidates", ""])

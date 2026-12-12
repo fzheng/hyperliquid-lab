@@ -241,3 +241,7 @@ python -m unittest discover -s tests -v
 
 
 本地一键运行：`./scripts/run_aoying.sh`（quick）、`./scripts/run_aoying.sh full --open`、`./scripts/run_aoying.sh watch`、`./scripts/run_aoying.sh test`。脚本不下单、不读钱包私钥。
+
+X 关注源：见 `X_SOURCE.md`；命令 `.venv/bin/python -m event_radar x-status`、`.venv/bin/python -m event_radar x-fetch --mode watchlist`。
+
+Derivatives 已接入 Aoying 日报 Liquidation/basis section 和 preflight cascade check；`preflight <ticket_id> --refresh-derivatives` 可刷新 crypto 票据的 liquidation/basis。

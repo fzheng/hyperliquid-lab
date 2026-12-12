@@ -65,6 +65,17 @@ from .store import EventStore
 from .transmission import discover_second_order, event_transmission, render_transmission
 from .universe import EQUITY_EVENT_NODES, universe_summary
 from .validation import make_run, register_experiment, render_experiment
+from .xsource import (
+    XApiError,
+    XClient,
+    ingest_x_payload,
+    load_accounts,
+    load_state,
+    newest_id,
+    save_accounts,
+    save_state,
+    x_status,
+)
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -591,6 +602,102 @@ def cmd_import_payloads(args) -> int:
         print(f"payloads seen={seen} inserted={inserted} near_duplicates={near_duplicates}")
     finally:
         store.close()
+    return 0
+
+
+def cmd_x_status(args) -> int:
+    print(json.dumps(x_status(), indent=2, ensure_ascii=False))
+    print("See X_SOURCE.md for the three routes: home timeline OAuth, watchlist API, webhook.")
+    return 0
+
+
+def cmd_x_accounts(args) -> int:
+    accounts = load_accounts()
+    if args.add:
+        accounts = save_accounts(accounts + [item.strip() for item in args.add.split(",") if item.strip()]) and load_accounts()
+    if args.remove:
+        remove = {item.strip().lstrip("@").lower() for item in args.remove.split(",") if item.strip()}
+        save_accounts([item for item in accounts if item.lower() not in remove])
+        accounts = load_accounts()
+    print("X watch accounts:")
+    for account in accounts:
+        print(f"- @{account}")
+    if not accounts:
+        print("(none; add with x-accounts --add handle1,handle2 or X_WATCH_ACCOUNTS in .env)")
+    return 0
+
+
+def cmd_x_fetch(args) -> int:
+    mode = args.mode
+    token = os.environ.get("X_USER_ACCESS_TOKEN", "") if mode == "home" else (
+        os.environ.get("X_BEARER_TOKEN", "") or os.environ.get("X_USER_ACCESS_TOKEN", "")
+    )
+    if not token:
+        needed = "X_USER_ACCESS_TOKEN" if mode == "home" else "X_BEARER_TOKEN or X_USER_ACCESS_TOKEN"
+        print(f"X fetch blocked: set {needed} in local .env. See X_SOURCE.md.")
+        return 2
+    client = XClient(token)
+    state = load_state()
+    store = _store(args)
+    try:
+        if mode == "home":
+            user_id = os.environ.get("X_USER_ID", "")
+            if not user_id:
+                me = client.me()
+                user_id = str(me.get("id") or "")
+                if user_id:
+                    state["user_id"] = user_id
+            if not user_id:
+                print("X fetch blocked: could not resolve authenticated user id")
+                return 2
+            payload = client.home_timeline(
+                user_id,
+                max_results=args.max_results,
+                since_id="" if args.no_state else state.get("home_since_id", ""),
+            )
+            result = ingest_x_payload(store, payload, source="X home timeline")
+            latest = newest_id(payload)
+            if latest and not args.no_state:
+                state["home_since_id"] = latest
+            print(f"home timeline seen={result['seen']} inserted={result['inserted']} duplicates={result['duplicates']}")
+        else:
+            accounts = [item.strip().lstrip("@") for item in args.accounts.split(",") if item.strip()] or load_accounts()
+            if not accounts:
+                print("X fetch blocked: no watch accounts. Use x-accounts --add handle1,handle2")
+                return 2
+            total_seen = total_inserted = 0
+            user_ids = state.setdefault("user_ids", {})
+            since_ids = state.setdefault("account_since_ids", {})
+            for account in accounts[: args.max_accounts]:
+                user_id = user_ids.get(account.lower(), "")
+                if not user_id:
+                    user = client.user_by_username(account)
+                    user_id = str(user.get("id") or "")
+                    if user_id:
+                        user_ids[account.lower()] = user_id
+                if not user_id:
+                    print(f"@{account}: user not found")
+                    continue
+                payload = client.user_tweets(
+                    user_id,
+                    max_results=args.max_results,
+                    since_id="" if args.no_state else since_ids.get(account.lower(), ""),
+                )
+                result = ingest_x_payload(store, payload, source=f"X watchlist @{account}")
+                total_seen += result["seen"]
+                total_inserted += result["inserted"]
+                latest = newest_id(payload)
+                if latest and not args.no_state:
+                    since_ids[account.lower()] = latest
+                print(f"@{account}: seen={result['seen']} inserted={result['inserted']}")
+            print(f"watchlist total seen={total_seen} inserted={total_inserted}")
+    except XApiError as exc:
+        print(str(exc))
+        return 1
+    finally:
+        store.close()
+        if not args.no_state:
+            save_state(state)
     return 0
 
 
@@ -1170,11 +1277,20 @@ def cmd_preflight(args) -> int:
         crowded = analyze_crypto(row)
     elif row or snapshots:
         crowded = analyze_equity(ticket.symbol, row, snapshots)
+    derivatives = snapshots.get("derivatives")
+    if args.refresh_derivatives and row and row.get("asset_type") == "crypto":
+        try:
+            hl_rows = {item["symbol"]: item for item in hyperliquid_basis_rows()}
+            okx = fetch_okx_derivatives(ticket.symbol)
+            derivatives = analyze_derivatives(ticket.symbol, hl_rows.get(ticket.symbol), okx)
+        except Exception as exc:
+            print(f"derivatives refresh unavailable ({exc}); using stored snapshot if any")
     result = preflight_ticket(
         ticket,
         current_price=current_price,
         regime=regime,
         crowded=crowded,
+        derivatives=derivatives,
         aoying=aoying,
         open_tickets=open_tickets,
         calendar_soon=calendar_soon,
@@ -1740,6 +1856,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.set_defaults(func=cmd_import_payloads)
 
+    p = sub.add_parser("x-status", help="show X source configuration without secrets")
+    p.set_defaults(func=cmd_x_status)
+
+    p = sub.add_parser("x-accounts", help="list/add/remove X watchlist accounts")
+    p.add_argument("--add", default="")
+    p.add_argument("--remove", default="")
+    p.set_defaults(func=cmd_x_accounts)
+
+    p = sub.add_parser("x-fetch", help="fetch X home timeline or watchlist into event radar")
+    p.add_argument("--mode", choices=["home", "watchlist"], default="watchlist")
+    p.add_argument("--accounts", default="")
+    p.add_argument("--max-accounts", type=int, default=20)
+    p.add_argument("--max-results", type=int, default=20)
+    p.add_argument("--no-state", action="store_true")
+    p.set_defaults(func=cmd_x_fetch)
+
     p = sub.add_parser("webhook", help="run local X/news webhook receiver")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8787)
@@ -1894,6 +2026,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-cluster-risk-pct", type=float, default=0.5)
     p.add_argument("--no-market", action="store_true")
     p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--refresh-derivatives", action="store_true")
     p.set_defaults(func=cmd_preflight)
 
     p = sub.add_parser("approve", help="approve a validated ticket for manual execution review")

@@ -205,3 +205,7 @@ Railway 只是换了台一直开着的电脑，不改变任何合规属性；pap
 2. 在 `strategies.py` 里实现你的信号，先用 `backtest.py` 离线评估，注意区分 in-sample / out-of-sample，别只看回测收益。
 3. 再用 `paper` 模式跑 live 行情，验证信号在实时数据、延迟和滑点假设下的表现。
 4. 只有当你明确要验证真实撮合时，才上 testnet。
+
+X 关注源：见 `X_SOURCE.md`；命令 `.venv/bin/python -m event_radar x-status`、`.venv/bin/python -m event_radar x-fetch --mode watchlist`。
+
+Derivatives 已接入 Aoying 日报 Liquidation/basis section 和 preflight cascade check；`preflight <ticket_id> --refresh-derivatives` 可刷新 crypto 票据的 liquidation/basis。
