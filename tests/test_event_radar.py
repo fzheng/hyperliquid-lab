@@ -6,6 +6,8 @@ from pathlib import Path
 from event_radar.earnings import parse_nasdaq_earnings
 from event_radar.entities import match_entities, transmission_paths
 from event_radar.ingest import Source, normalize_event, parse_feed
+from event_radar.exchanges import parse_binance_articles, parse_okx_announcements
+from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
 from event_radar.models import Event, Ticket, iso, utcnow
 from event_radar.newsflow import event_from_payload, is_near_duplicate
 from event_radar.outcomes import build_outcome, review_outcomes
@@ -290,6 +292,77 @@ class EventRadarTests(unittest.TestCase):
             }
         )
         self.assertIsNotNone(is_near_duplicate(duplicate, [event]))
+
+    def test_macro_and_exchange_parsers(self):
+        macro = parse_nasdaq_economic(
+            {
+                "data": {
+                    "rows": [
+                        {
+                            "gmt": "08:30",
+                            "country": "United States",
+                            "eventName": "Core CPI",
+                            "consensus": "0.3%",
+                            "previous": "0.2%",
+                        },
+                        {
+                            "gmt": "08:30",
+                            "country": "United States",
+                            "eventName": "Redbook",
+                            "consensus": "",
+                            "previous": "9.6%",
+                        },
+                    ]
+                }
+            },
+            date(2026, 12, 16),
+        )
+        self.assertEqual(len(macro), 1)
+        self.assertEqual(macro[0].symbol, "CPI")
+        self.assertEqual(macro[0].metadata["importance"], 5)
+
+        fomc = parse_fomc_calendar(
+            "<p>2027 FOMC Meetings January 26-27 March 16-17* Back to Top</p>",
+            years=[2027],
+        )
+        self.assertEqual([item.event_date for item in fomc], ["2027-01-27", "2027-03-17"])
+        self.assertTrue(fomc[1].metadata["summary_of_economic_projections"])
+
+        binance = parse_binance_articles(
+            {
+                "data": {
+                    "articles": [
+                        {
+                            "id": 1,
+                            "code": "abc",
+                            "title": "Binance Will List Example (EXMPL)",
+                        }
+                    ]
+                }
+            },
+            48,
+        )
+        self.assertEqual(binance[0].entities, ["EXMPL"])
+        self.assertEqual(binance[0].direction, 1)
+
+        okx = parse_okx_announcements(
+            {
+                "data": [
+                    {
+                        "details": [
+                            {
+                                "title": "OKX to delist ACE spot trading pairs",
+                                "url": "https://www.okx.com/help/example",
+                                "pTime": "1792751410619",
+                            }
+                        ]
+                    }
+                ]
+            },
+            "announcements-delistings",
+        )
+        self.assertEqual(okx[0].direction, -1)
+        self.assertIn("delisting", okx[0].tags)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

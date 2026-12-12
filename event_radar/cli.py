@@ -9,6 +9,8 @@ from pathlib import Path
 
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
+from .exchanges import fetch_exchange_announcements, hyperliquid_universe_events
+from .macro import fetch_fomc_calendar, fetch_macro_calendar
 from .ingest import (
     hyperliquid_market_events,
     import_jsonl,
@@ -248,6 +250,90 @@ def cmd_earnings_calendar(args) -> int:
     return 0
 
 
+def cmd_macro_calendar(args) -> int:
+    start = date.fromisoformat(args.start) if args.start else date.today()
+    print("Nasdaq economic calendar is slow; each trading day can take several seconds.", flush=True)
+    events, _results = fetch_macro_calendar(
+        start=start,
+        days=args.days,
+        min_importance=1 if args.all else args.min_importance,
+        progress=lambda message: print(message, flush=True),
+    )
+    store = _store(args)
+    try:
+        inserted = 0
+        for event in events:
+            inserted += int(store.upsert_calendar_event(event))
+            consensus = event.metadata.get("consensus") or "n/a"
+            previous = event.metadata.get("previous") or "n/a"
+            print(
+                f"{event.event_date} {event.timing:>5} ET {event.symbol:12} "
+                f"importance={event.metadata.get('importance')} {event.title} "
+                f"| consensus {consensus} previous {previous}"
+            )
+        print(f"Macro calendar kept={len(events)} inserted={inserted} refreshed={len(events)-inserted}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_fomc_calendar(args) -> int:
+    events = fetch_fomc_calendar()
+    store = _store(args)
+    try:
+        inserted = 0
+        for event in events:
+            inserted += int(store.upsert_calendar_event(event))
+            print(f"{event.event_date} {event.timing} ET {event.title}")
+        print(f"FOMC calendar kept={len(events)} inserted={inserted} refreshed={len(events)-inserted}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_exchange_announcements(args) -> int:
+    exchanges = {item.strip().lower() for item in args.exchanges.split(",") if item.strip()}
+    events, results = fetch_exchange_announcements(
+        limit=args.limit, days=args.days, exchanges=exchanges
+    )
+    store = _store(args)
+    try:
+        for result in results:
+            print(
+                f"{result['exchange']}: {result['status']}; seen={result['seen']} kept={result['kept']}"
+            )
+        inserted = 0
+        for event in events:
+            was_inserted, score = store.upsert_event(event)
+            inserted += int(was_inserted)
+            print("inserted" if was_inserted else "duplicate; first observed copy kept")
+            _print_event(event, score)
+        print(f"Exchange announcements kept={len(events)} inserted={inserted}")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_hyperliquid_universe(args) -> int:
+    events, summary = hyperliquid_universe_events()
+    store = _store(args)
+    try:
+        inserted = 0
+        for event in events:
+            was_inserted, score = store.upsert_event(event)
+            inserted += int(was_inserted)
+            _print_event(event, score)
+        print(
+            f"Hyperliquid universe assets={summary['assets']} "
+            f"baseline_created={summary['baseline_created']} changes={summary['changes']} inserted={inserted}"
+        )
+        if summary["baseline_created"]:
+            print("Baseline saved; future runs will emit listing/delisting diffs.")
+    finally:
+        store.close()
+    return 0
+
+
 def cmd_calendar(args) -> int:
     store = _store(args)
     try:
@@ -257,9 +343,16 @@ def cmd_calendar(args) -> int:
         if not events:
             print("No calendar events stored in that range. Run earnings-calendar first.")
         for event in events:
+            if event.metadata.get("kind") == "macro":
+                detail = (
+                    f"consensus {event.metadata.get('consensus') or 'n/a'} "
+                    f"previous {event.metadata.get('previous') or 'n/a'}"
+                )
+            else:
+                detail = f"EPS forecast {event.eps_forecast or 'n/a'}"
             print(
-                f"{event.event_date} {event.timing:13} {event.symbol:8} "
-                f"{event.title} | EPS forecast {event.eps_forecast or 'n/a'} | {event.source}"
+                f"{event.event_date} {event.timing:13} {event.symbol:12} "
+                f"{event.title} | {detail} | {event.source}"
             )
     finally:
         store.close()
@@ -511,7 +604,7 @@ def cmd_report(args) -> int:
             store.list_events(args.min_score, args.limit),
             store.list_tickets(limit=args.limit),
             calendar_events=store.list_calendar_events(
-                today.isoformat(), (today + timedelta(days=30)).isoformat(), args.limit
+                today.isoformat(), (today + timedelta(days=60)).isoformat(), 200
             ),
             reactions=store.list_reactions(limit=args.limit),
             outcomes=store.list_outcomes(limit=200),
@@ -616,6 +709,25 @@ def cmd_watch(args) -> int:
                             store.upsert_calendar_event(item)
                     except Exception as exc:
                         print(f"earnings calendar error: {exc}")
+                if args.macro_days > 0:
+                    try:
+                        macro_events, _ = fetch_macro_calendar(days=args.macro_days)
+                        for item in macro_events:
+                            store.upsert_calendar_event(item)
+                        for item in fetch_fomc_calendar():
+                            store.upsert_calendar_event(item)
+                    except Exception as exc:
+                        print(f"macro calendar error: {exc}")
+                if args.exchange:
+                    try:
+                        announcements, _ = fetch_exchange_announcements(days=3)
+                        for event in announcements:
+                            store.upsert_event(event)
+                        universe_events, _summary = hyperliquid_universe_events()
+                        for event in universe_events:
+                            store.upsert_event(event)
+                    except Exception as exc:
+                        print(f"exchange announcements error: {exc}")
                 for event, score in store.list_events(args.min_score, 50):
                     if event.id not in seen:
                         seen.add(event.id)
@@ -701,6 +813,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tickers", default="", help="comma-separated; blank = default equity watchlist")
     p.add_argument("--all", action="store_true", help="keep every company, not just watchlist")
     p.set_defaults(func=cmd_earnings_calendar)
+
+    p = sub.add_parser("macro-calendar", help="fetch Nasdaq US economic calendar")
+    p.add_argument("--start", default="", help="YYYY-MM-DD; default today")
+    p.add_argument("--days", type=int, default=14)
+    p.add_argument("--min-importance", type=int, default=3)
+    p.add_argument("--all", action="store_true", help="keep low-importance US events too")
+    p.set_defaults(func=cmd_macro_calendar)
+
+    p = sub.add_parser("fomc-calendar", help="fetch official Federal Reserve FOMC calendar")
+    p.set_defaults(func=cmd_fomc_calendar)
+
+    p = sub.add_parser(
+        "exchange-announcements", help="ingest Binance/OKX listing and delisting announcements"
+    )
+    p.add_argument("--exchanges", default="binance,okx")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--days", type=int, default=14, help="0 keeps all returned announcements")
+    p.set_defaults(func=cmd_exchange_announcements)
+
+    p = sub.add_parser(
+        "hyperliquid-universe", help="detect Hyperliquid perp listing/delisting by universe diff"
+    )
+    p.set_defaults(func=cmd_hyperliquid_universe)
 
     p = sub.add_parser("calendar", help="list stored upcoming calendar events")
     p.add_argument("--start", default="", help="YYYY-MM-DD; default today")
@@ -814,6 +949,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="also refresh Nasdaq earnings calendar for N days; 0 disables",
+    )
+    p.add_argument(
+        "--macro-days",
+        type=int,
+        default=0,
+        help="also refresh Nasdaq macro + FOMC calendars for N days; 0 disables",
+    )
+    p.add_argument(
+        "--exchange",
+        action="store_true",
+        help="also poll Binance/OKX announcements and Hyperliquid universe diffs",
     )
     p.set_defaults(func=cmd_watch)
     return parser

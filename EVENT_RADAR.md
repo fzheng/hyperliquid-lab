@@ -29,6 +29,14 @@ python -m event_radar sec-filings --forms 8-K,10-Q,10-K --days 14
 python -m event_radar earnings-calendar --days 14
 python -m event_radar calendar --days 30
 
+# 宏观日历：Nasdaq 美国经济日历（默认 importance>=3）+ Fed 官方 FOMC 日历
+python -m event_radar macro-calendar --days 14
+python -m event_radar fomc-calendar
+
+# 交易所公告：Binance/OKX 上币与下币；Hyperliquid 用 universe 快照 diff 检测新增/下架
+python -m event_radar exchange-announcements --days 14
+python -m event_radar hyperliquid-universe
+
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
@@ -139,6 +147,8 @@ python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 
 - 价格反应：Hyperliquid 公开 K 线或 OHLCV CSV，计算事件后 1/5/15/60/240/1440 分钟收益、24 小时最大上冲/回撤、60 分钟成交量比和 priced-in 启发式估计；反应单独存 `reactions` 表，不改写原始事件的首次观测评分
 - 新闻 RSS：CNBC、MarketWatch、CoinDesk headline flow，带近重复标题聚类
 - X/news webhook：本地 token 保护的 HTTP 接收器、批量 payload、JSONL 导入、作者可信度先验和关键词 surprise/direction 先验
+- 宏观日历：Nasdaq 美国经济日历按 importance 过滤 CPI/PPI/PCE/NFP/FOMC/零售/ISM/JOLTS/初请/EIA 等，保留 consensus/previous；Fed 官方 FOMC 日历解析决议日和 SEP 会议。Nasdaq 经济日历同样是非官方网站 JSON，时间按 ET 展示，交易前回一手源核对
+- 交易所公告：Binance 上币/下币 catalog、OKX 上币/下币公告、Hyperliquid universe 快照 diff。Binance catalog 列表不返回发布时间，系统用 article code URL 去重并保留首次观测时间；Coinbase blog RSS 当前被 Cloudflare 403，未默认接入
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。
@@ -156,7 +166,7 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 
 下一步最值得加的不是更多指标，而是：
 
-1. 宏观日历、交易所上币/下币公告。
+1. Coinbase 官方公告源或 API；当前 blog RSS 被 Cloudflare 拦截。
 2. X 官方 API 或可信数据商接入；当前 webhook 需要外部自动化工具把帖子推进来。
 3. 期权流、short interest、借币费率、链上大额转账。
 4. 股票分钟级价格源：当前股票反应需要导入 OHLCV CSV；接券商/数据商后可自动拉取。

@@ -47,9 +47,10 @@ class CalendarEvent:
         if not self.title:
             self.title = f"{self.symbol} earnings"
         if not self.id:
-            seed = "|".join(
-                [self.source, self.symbol, self.event_date, self.fiscal_quarter_ending]
-            )
+            seed_parts = [self.source, self.symbol, self.event_date, self.fiscal_quarter_ending]
+            if self.metadata.get("kind") == "macro":
+                seed_parts.extend([self.title, self.timing])
+            seed = "|".join(seed_parts)
             self.id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:20]
 
     def to_dict(self) -> dict[str, Any]:

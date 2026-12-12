@@ -43,6 +43,10 @@ python backtest.py --file data/BTC_1h.csv --strategy ma
 export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar sec-filings --forms 8-K,10-Q,10-K --days 14
 .venv/bin/python -m event_radar earnings-calendar --days 14
+.venv/bin/python -m event_radar macro-calendar --days 14
+.venv/bin/python -m event_radar fomc-calendar
+.venv/bin/python -m event_radar exchange-announcements --days 14
+.venv/bin/python -m event_radar hyperliquid-universe
 .venv/bin/python -m event_radar calendar --days 30
 .venv/bin/python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
 .venv/bin/python -m event_radar webhook --host 127.0.0.1 --port 8787

@@ -215,13 +215,29 @@ def render_report(
         if event.url:
             lines.append(f"- URL: {event.url}")
         lines.append("")
+    earnings_items = [
+        item for item in calendar_events or [] if item.metadata.get("kind") != "macro"
+    ]
+    macro_items = [
+        item for item in calendar_events or [] if item.metadata.get("kind") == "macro"
+    ]
     lines.extend(["## Upcoming earnings calendar", ""])
-    if not calendar_events:
+    if not earnings_items:
         lines.append("No upcoming earnings calendar entries stored.")
-    for item in calendar_events or []:
+    for item in earnings_items:
         lines.append(
             f"- {item.event_date} · {item.timing} · **{item.symbol}** · {item.title} · "
             f"EPS forecast {item.eps_forecast or 'n/a'} · {item.source}"
+        )
+    lines.extend(["", "## Upcoming macro calendar", ""])
+    if not macro_items:
+        lines.append("No upcoming macro calendar entries stored.")
+    for item in macro_items:
+        lines.append(
+            f"- {item.event_date} · {item.timing} ET · **{item.symbol}** · {item.title} · "
+            f"importance {item.metadata.get('importance', 'n/a')} · "
+            f"consensus {item.metadata.get('consensus') or 'n/a'} · "
+            f"previous {item.metadata.get('previous') or 'n/a'} · {item.source}"
         )
     lines.extend(["", "## Price reactions", ""])
     if not reactions:
