@@ -1,5 +1,7 @@
 # 事件雷达 + 交易票据系统
 
+这是熬鹰系统的研究层，设计原则见 `AOYING_SYSTEM.md`。它不是邮箱扫描系统，默认 universe 是事件传导节点，不是 setup 名单。
+
 这是凸性卫星账户的研究层，不是自动下单机器人。它只做四件事：
 
 1. 按发布时间和首次观测时间保存事件，避免回测偷看未来。
@@ -19,7 +21,7 @@ python -m event_radar sources
 
 # 拉官方 RSS，并读取 Hyperliquid 公开 funding/OI 状态
 python -m event_radar ingest
-python -m event_radar market-snapshot --coins BTC,ETH,SOL,HYPE --min-funding 0.50
+python -m event_radar market-snapshot --coins BTC,ETH,SOL,HYPE,XRP,DOGE --min-funding 0.50
 
 # SEC EDGAR：先设置真实联系标识，再拉 watchlist 的 8-K（也可加 10-Q/10-K）
 export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
@@ -48,16 +50,16 @@ python -m event_radar experiment-run <experiment_id> --from-outcomes
 python -m event_radar validation-report
 
 # 期权/做空定位：Nasdaq 期权链 + short interest + FINRA 每日 short volume
-python -m event_radar positioning MU,AVGO --emit-event
+python -m event_radar positioning NVDA,COIN --emit-event
 
 # 股票/crypto 分钟级价格：默认 crypto 走 Hyperliquid，股票走 Yahoo；
 # 本地 .env 配了 Alpaca/Polygon key 时自动优先用对应数据商
-python -m event_radar prices MU --days 5
-python -m event_radar prices AVGO --provider yahoo --days 5
+python -m event_radar prices NVDA --days 5
+python -m event_radar prices NVDA --provider yahoo --days 5
 
 # 事件后价格反应：auto 按 symbol 选择 Hyperliquid 或股票价格源；CSV 仍可用
 python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
-python -m event_radar reaction <event_id_prefix> --symbol AVGO
+python -m event_radar reaction <event_id_prefix> --symbol NVDA
 python -m event_radar reaction <event_id_prefix> --symbol MU --csv data/MU_1m.csv
 python -m event_radar reactions
 
@@ -181,7 +183,7 @@ SEC EDGAR 需要先设置符合 fair-access 要求的真实联系标识。不要
 
 ```bash
 export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
-python -m event_radar sec-filings --tickers NVDA,AVGO,MU --forms 8-K --days 14
+python -m event_radar sec-filings --tickers NVDA,COIN,TSLA --forms 8-K --days 14
 ```
 
 8-K Item 会映射成事件标签和 surprise 先验：2.02 是财报，4.02 是 prior financial statements non-reliance，1.03 是 bankruptcy，3.01 是 delisting，5.02 是高管/董事变动。方向默认未知，只有明确负面 Item 才给 bearish 先验；财报好坏仍要读 exhibit 和价格反应，不能只看 Item 代码。

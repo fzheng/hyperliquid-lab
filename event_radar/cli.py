@@ -41,6 +41,7 @@ from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
+from .universe import universe_summary
 from .validation import make_run, register_experiment, render_experiment
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
 
@@ -224,6 +225,17 @@ def cmd_validation_report(args) -> int:
         print(text)
     finally:
         store.close()
+    return 0
+
+
+def cmd_universe(args) -> int:
+    print("Aoying-system default universe (transmission nodes, not recommendations)")
+    for name, symbols in universe_summary().items():
+        print(f"{name}: {', '.join(symbols)}")
+    print(
+        "Crypto event beta is discovered dynamically from exchange announcements, "
+        "Hyperliquid universe diffs, funding/OI anomalies, news, and X."
+    )
     return 0
 
 
@@ -1115,6 +1127,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="data/validation_report.md")
     p.set_defaults(func=cmd_validation_report)
 
+    p = sub.add_parser("universe", help="show Aoying-system default universe")
+    p.set_defaults(func=cmd_universe)
+
     p = sub.add_parser("sources", help="list configured feeds")
     p.add_argument("--source-file")
     p.set_defaults(func=cmd_sources)
@@ -1162,7 +1177,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_webhook)
 
     p = sub.add_parser("market-snapshot", help="read Hyperliquid public funding/OI state")
-    p.add_argument("--coins", default="BTC,ETH,SOL,HYPE")
+    p.add_argument("--coins", default="BTC,ETH,SOL,HYPE,XRP,DOGE")
     p.add_argument("--min-funding", type=float, default=0.50, help="annualized absolute threshold")
     p.set_defaults(func=cmd_market_snapshot)
 
@@ -1213,7 +1228,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "positioning", help="snapshot options chain, short interest, and FINRA short volume"
     )
-    p.add_argument("symbols", help="comma-separated symbols, e.g. MU,AVGO")
+    p.add_argument("symbols", help="comma-separated symbols, e.g. NVDA,COIN")
     p.add_argument("--max-expiries", type=int, default=6)
     p.add_argument("--finra-date", default="", help="YYYY-MM-DD; default latest available")
     p.add_argument("--emit-event", action="store_true", help="emit unusual positioning events")
@@ -1371,7 +1386,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--positioning",
         default="",
-        help="comma-separated symbols for options/short snapshots each cycle, e.g. MU,AVGO",
+        help="comma-separated symbols for options/short snapshots each cycle, e.g. NVDA,COIN",
     )
     p.add_argument("--daily-report", action="store_true", help="refresh today's daily report each cycle")
     p.add_argument("--verbose", action="store_true", help="print suppressed alert reasons")

@@ -35,11 +35,11 @@ python backtest.py --file data/BTC_1h.csv --strategy ma
 
 ## 事件雷达 + 交易票据
 
-`event_radar/` 是凸性卫星账户的研究层：按发布时间保存 Fed/EIA 官方 RSS、CNBC/MarketWatch/CoinDesk 新闻 RSS、SEC EDGAR 8-K/10-Q/10-K、Nasdaq 财报日历、Hyperliquid 公开 funding/OI、X/news webhook 和手动事件，做可解释评分与二阶传导映射，再生成必须人工批准的交易票据。它没有下单代码，`approve` 只表示票据通过纪律检查。
+`event_radar/` 是熬鹰系统的研究层，设计原则见 `AOYING_SYSTEM.md`；默认 universe 是事件传导节点，不是邮箱 setup 名单。它是凸性卫星账户的研究层：按发布时间保存 Fed/EIA 官方 RSS、CNBC/MarketWatch/CoinDesk 新闻 RSS、SEC EDGAR 8-K/10-Q/10-K、Nasdaq 财报日历、Hyperliquid 公开 funding/OI、X/news webhook 和手动事件，做可解释评分与二阶传导映射，再生成必须人工批准的交易票据。它没有下单代码，`approve` 只表示票据通过纪律检查。
 
 ```bash
 .venv/bin/python -m event_radar ingest
-.venv/bin/python -m event_radar market-snapshot --coins BTC,ETH,SOL,HYPE --min-funding 0.50
+.venv/bin/python -m event_radar market-snapshot --coins BTC,ETH,SOL,HYPE,XRP,DOGE --min-funding 0.50
 export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar sec-filings --forms 8-K,10-Q,10-K --days 14
 .venv/bin/python -m event_radar earnings-calendar --days 14
@@ -51,10 +51,10 @@ export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar watch --once --min-score 55 --verbose
 .venv/bin/python -m event_radar daily-report
 .venv/bin/python -m event_radar validation-report
-.venv/bin/python -m event_radar positioning MU,AVGO --emit-event
-.venv/bin/python -m event_radar prices MU --days 5
+.venv/bin/python -m event_radar positioning NVDA,COIN --emit-event
+.venv/bin/python -m event_radar prices NVDA --days 5
 .venv/bin/python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
-.venv/bin/python -m event_radar reaction <event_id_prefix> --symbol AVGO
+.venv/bin/python -m event_radar reaction <event_id_prefix> --symbol NVDA
 .venv/bin/python -m event_radar webhook --host 127.0.0.1 --port 8787
 .venv/bin/python -m event_radar list --min-score 45 --limit 20
 .venv/bin/python -m event_radar outcome <ticket_id_prefix> --status skipped --reason "gap above pass level"

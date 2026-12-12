@@ -7,17 +7,13 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .entities import ENTITIES
 from .ingest import normalize_event
 from .models import Event, clamp, iso, parse_dt, utcnow
+from .universe import DEFAULT_EQUITY_WATCHLIST
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE = PROJECT_ROOT / "data" / "sec_company_tickers.json"
-DEFAULT_WATCHLIST = [
-    symbol
-    for symbol, entity in ENTITIES.items()
-    if entity.asset_type == "equity" and symbol not in {"SMH", "QQQ", "SPY", "TLT", "GLD"}
-]
+DEFAULT_WATCHLIST = DEFAULT_EQUITY_WATCHLIST
 
 ITEM_LABELS = {
     "1.01": "material definitive agreement",

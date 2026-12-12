@@ -1,0 +1,121 @@
+# 熬鹰系统（Aoying-style trading system）
+
+这不是邮箱扫描系统，也不是某几个 ticker 的 setup 集合。
+目标是把熬鹰方法里可迁移的部分系统化：**热点事件、注意力、成交量/换手、传导链、流动性 regime、拥挤定位、快速失效、赔率优先、实际杠杆控制、凸性事件卫星仓**。
+
+不可迁移的部分必须明确排除：债务状态下的风险偏好、不可复制的幸运窗口、把幸存者故事当收益承诺、用生活钱或借钱交易、事后挑最好看的试验。
+
+## 1. 核心问题
+
+系统每天只回答四个问题：
+
+1. **哪里有热点事件？** 新闻、X、交易所公告、SEC、财报、宏观、链上/资金费率/OI、期权/做空定位。
+2. **注意力是否正在形成？** 成交量、换手、价格反应、社交/新闻重复出现、跨市场同步异动。
+3. **谁被强制交易？** 追涨 FOMO、空头回补、期权对冲、指数/上币/下币、清算、融资盘、做市商对冲。
+4. **赔率是否值得下注？** 触发、失效、目标、时间止损、最大亏损预算先写清楚；没有失效点就没有交易。
+
+## 2. Universe 不是 watchlist setup
+
+默认 universe 是**事件传导节点**，不是推荐名单：
+
+- Crypto majors：BTC、ETH、SOL、HYPE、XRP、DOGE。用于判断 regime、流动性和 beta。
+- Crypto event beta：由交易所上币/下币、Hyperliquid universe diff、funding/OI 异常、新闻/X 热点动态发现，不预设小币名单。
+- US equity event nodes：NVDA、AVGO、MU、SNDK、TSLA、COIN、MSTR、META、MSFT、AMZN、GOOGL、PLTR 等。它们是 AI/半导体、crypto beta、平台和注意力传导节点；出现在这里不等于有 setup。
+- Macro nodes：FED、CPI、PPI、PCE、NFP、利率、美元、黄金、长债。用于判断风险偏好和流动性方向。
+
+邮箱里的 UW scan、盘前计划、个股 setup 只能作为**外部输入之一**，不能定义 universe、评分权重或路线图。
+
+## 3. 事件评分（熬鹰版）
+
+事件分数应由这些因子组成，而不是由“某只股票今天被邮件提到”决定：
+
+- **Credibility**：一手来源优先。SEC、交易所、公司、Fed、EIA 高于转述新闻和社交帖。
+- **Surprise**：是否超出预期、是否改变现金流/供给/需求/监管/上市状态。
+- **Attention velocity**：新闻/X 重复、成交量放大、换手上升、价格开始脱离噪音。
+- **Transmission**：直接受影响资产、二阶受益/受损、跨市场映射是否清晰。
+- **Liquidity**：能不能进出，价差和深度是否支持计划仓位。
+- **Crowded positioning**：funding、OI、期权 volume/OI、short interest、short volume 是否形成燃料或陷阱。
+- **Priced-in**：价格是否已经提前反应，追进去还剩多少赔率。
+- **Regime fit**：当前是趋势、震荡、事件驱动、流动性枯竭还是风险收缩。regime 不对时降仓或不做。
+
+高分只代表“值得写票据”，不代表自动开仓。
+
+## 4. 交易票据
+
+每张票据必须写：
+
+- thesis：事件为什么会持续或为什么会反转
+- forced flow：谁会被迫买/卖
+- trigger：什么价格/时间/成交量条件确认
+- invalidation：什么事实或价格证明错了
+- target：目标在哪里，reward/risk 是否至少 1.5R
+- time stop：多久不走就退出
+- max risk：单笔最大亏损占 equity 百分比
+- unknowns：还不知道什么，哪些数据不能识别方向
+
+没有 trigger / invalidation / target 的票据只能观察，不能批准。
+
+## 5. 仓位和杠杆
+
+熬鹰可迁移的仓位原则：
+
+- 看**实际杠杆**，不看截图名义杠杆。账户里留现金、逐步建仓、盈利后降杠杆，都会改变真实风险。
+- 杠杆越低，越敢拿住盈利、越敢砍亏损；杠杆高到影响判断时，系统已经失效。
+- 凸性事件仓是卫星仓，有预先定义的亏损预算；稳定核心和生活现金分开。
+- 单笔风险、单事件簇风险、单日亏损、连续亏损停手机制都必须在开仓前写好。
+- 不用生活钱，不借钱，不因为回本压力改止损。
+
+## 6. AI 的角色
+
+AI 负责：
+
+- 收集、去重、聚类事件
+- 识别实体和传导链
+- 估计 priced-in 和注意力速度
+- 生成票据草稿和反方理由
+- 登记试验、计算验证指标、复盘错误标签
+- 监控失效条件和风险预算
+
+AI 不负责：
+
+- 把自然语言判断直接变成无约束下单
+- 预测价格并包装成确定性
+- 事后改写事件时间、评分或试验记录
+- 用邮箱 setup 替代系统设计
+
+确定性程序负责风控门槛；人负责是否下注、仓位预算和停止。
+
+## 7. 验证
+
+每个策略 family 先登记再运行：
+
+- hypothesis 和 kill criteria 先写
+- family 试验数进入多重检验分母
+- point-in-time 数据、成本、滑点、funding 必须计入
+- walk-forward / OOS expectancy 必须为正
+- 参数扰动不能只有孤峰
+- bootstrap CI、t-stat、max drawdown R 一起看
+
+少数几笔盈利不是 edge。系统先找流程漏洞，再谈放大。
+
+## 8. 当前代码映射
+
+- `event_radar/`：事件存储、评分、传导、票据、outcome、验证登记
+- `event_radar/universe.py`：熬鹰系统默认 universe
+- `event_radar/positioning.py`：期权/OI/short 定位证据
+- `event_radar/validation.py`：试验登记和 promotion gates
+- `hyperliquid-lab` 主项目：paper/live 骨架、风控、数据收集；live 仍需显式确认和硬护栏
+
+## 9. 路线图原则
+
+后续功能按这个顺序判断价值：
+
+1. 热点/注意力/成交量雷达
+2. 熬鹰事件评分模型
+3. 传导链和二阶资产发现
+4. regime / liquidity 判断
+5. 定位拥挤和强制流识别
+6. 票据、outcome、验证闭环
+7. 执行和风控自动化
+
+任何新功能如果只是服务某个邮箱 setup，而不是服务上面七项，就不进主线。
