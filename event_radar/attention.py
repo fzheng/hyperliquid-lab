@@ -10,10 +10,10 @@ forming?" from two independent kinds of evidence, kept separate on purpose:
   them, and how credible/surprising they are.  Email setups are just one
   possible event source here; nothing in the score knows or cares which
   inbox a headline came from.
-* Market heat (0-40, crypto only for now): a cross-sectional snapshot of the
-  whole Hyperliquid perp universe -- day volume, turnover versus open
-  interest, 24h move, and funding crowding.  Dynamic discovery is the point:
-  any listed coin can surface, not only the default majors.
+* Market heat (0-40): Hyperliquid whole perp universe (day volume, turnover
+  versus OI, 24h move, funding crowding) plus equity event nodes (session
+  dollar volume, volume ratio versus prior-session median, move, range).
+  Dynamic crypto discovery is the point: any listed coin can surface.
 
 A high score means "worth writing a ticket", never "open a position".
 Missing market data is reported as unknown, not treated as zero heat.
@@ -21,6 +21,7 @@ Missing market data is reported as unknown, not treated as zero heat.
 
 import json
 import math
+import statistics
 import urllib.request
 from collections import defaultdict
 from datetime import timedelta
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import Event, clamp, iso, parse_dt, utcnow
+from .universe import EQUITY_EVENT_NODES, EQUITY_INDEX_NODES
 
 HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info"
 
@@ -53,6 +55,7 @@ def parse_hyperliquid_contexts(meta: dict, contexts: list[dict]) -> list[dict]:
         rows.append(
             {
                 "symbol": coin,
+                "asset_type": "crypto",
                 "mark_px": mark,
                 "price_change_24h": (mark / prev - 1.0) if prev else 0.0,
                 "day_volume": day_volume,
@@ -107,8 +110,107 @@ def fetch_hyperliquid_contexts(timeout: float = 15.0) -> list[dict]:
     raise RuntimeError(f"Hyperliquid public info request failed: {last_error}")
 
 
+def parse_equity_bars(symbol: str, bars: list, provider: str = "") -> dict | None:
+    """Normalize 1m equity bars into a session volume-heat row."""
+    if not bars:
+        return None
+    sessions: dict[str, list] = defaultdict(list)
+    # Provider chunking can repeat timestamps; volume must not double-count.
+    unique_bars = {bar.timestamp: bar for bar in bars}
+    for bar in sorted(unique_bars.values(), key=lambda item: item.timestamp):
+        sessions[bar.timestamp[:10]].append(bar)
+    days = sorted(sessions)
+    # Weekend/pre-post placeholder bars can carry prices with zero volume;
+    # heat must describe the latest session that actually traded.
+    traded_days = [
+        day for day in days if sum(bar.volume for bar in sessions[day]) > 0
+    ]
+    if traded_days:
+        days = traded_days
+    last = sessions[days[-1]]
+    # Yahoo's 1m volume field is cumulative within the session; summing it
+    # would multiply-count.  Alpaca/Polygon bars carry per-minute volume.
+    cumulative = provider.lower().startswith("yahoo")
+
+    def session_volume(day_bars) -> float:
+        if cumulative:
+            return max((bar.volume for bar in day_bars), default=0.0)
+        return sum(bar.volume for bar in day_bars)
+
+    # Exclude partial first/placeholder sessions from the baseline median.
+    prior_volumes = [
+        session_volume(sessions[day])
+        for day in days[:-1]
+        if len(sessions[day]) >= 300 and session_volume(sessions[day]) > 0
+    ] or [
+        session_volume(sessions[day])
+        for day in days[:-1]
+        if session_volume(sessions[day]) > 0
+    ]
+    session_volume_value = session_volume(last)
+    median_prior = statistics.median(prior_volumes) if prior_volumes else session_volume_value
+    dollar_volume = (
+        session_volume_value * last[-1].close
+        if cumulative
+        else sum(bar.close * bar.volume for bar in last)
+    )
+    first_close = last[0].close
+    last_close = last[-1].close
+    high = max(bar.high for bar in last)
+    low = min(bar.low for bar in last)
+    return {
+        "symbol": symbol.upper(),
+        "asset_type": "equity",
+        "mark_px": last_close,
+        "session": days[-1],
+        "price_change_24h": last_close / first_close - 1 if first_close else 0.0,
+        "day_volume": dollar_volume,
+        "session_share_volume": session_volume_value,
+        "volume_ratio": session_volume_value / median_prior if median_prior else 0.0,
+        "range_pct": high / low - 1 if low else 0.0,
+        "open_interest_notional": 0.0,
+        "turnover": 0.0,
+        "funding_annualized": 0.0,
+    }
+
+
+def fetch_equity_contexts(
+    symbols: list[str] | None = None, days: int = 10
+) -> tuple[list[dict], list[str]]:
+    from .prices import fetch_equity_bars
+
+    rows: list[dict] = []
+    errors: list[str] = []
+    end = utcnow()
+    for symbol in symbols or [*EQUITY_EVENT_NODES, *EQUITY_INDEX_NODES]:
+        try:
+            bars, provider = fetch_equity_bars(symbol, end - timedelta(days=days), end)
+            row = parse_equity_bars(symbol, bars, provider=provider)
+            if row:
+                row["provider"] = provider
+                rows.append(row)
+        except Exception as exc:
+            errors.append(f"{symbol}: {exc}")
+    return rows, errors
+
+
 def market_heat(row: dict) -> dict:
     """Score one market row 0-40 with explainable components."""
+    if row.get("asset_type") == "equity":
+        volume = row["day_volume"]
+        volume_pts = 10.0 * clamp((math.log10(volume) - 7.0) / 3.0) if volume > 0 else 0.0
+        ratio_pts = 16.0 * clamp(
+            math.log2(row["volume_ratio"]) / 2.0 if row["volume_ratio"] > 1 else 0.0
+        )
+        move_pts = 8.0 * clamp(abs(row["price_change_24h"]) / 0.08)
+        range_pts = 6.0 * clamp(row["range_pct"] / 0.10)
+        components = {
+            "dollar_volume": round(volume_pts, 2),
+            "volume_ratio": round(ratio_pts, 2),
+            "move_session": round(move_pts, 2),
+            "range": round(range_pts, 2),
+        }
+        return {"total": round(sum(components.values()), 2), "components": components}
     volume = row["day_volume"]
     # $1m/day -> 0, $1bn/day -> full marks, log scale in between.
     volume_pts = 12.0 * clamp((math.log10(volume) - 6.0) / 3.0) if volume > 0 else 0.0
@@ -285,16 +387,24 @@ def render_attention(ranked: list[dict], recent_hours: float = 6.0) -> str:
             )
             lines.append(f"   latest: {ev['top_title']}")
         if heat and row:
-            oi_delta = (
-                f", OI {entry['oi_change_pct']:+.1%} since last snapshot"
-                if "oi_change_pct" in entry
-                else ""
-            )
-            lines.append(
-                f"   market {heat['total']:.1f}/40: volume ${row['day_volume']:,.0f}, "
-                f"turnover {row['turnover']:.2f}x OI, 24h {row['price_change_24h']:+.2%}, "
-                f"funding {row['funding_annualized']:+.0%} ann.{oi_delta}"
-            )
+            if row.get("asset_type") == "equity":
+                lines.append(
+                    f"   market {heat['total']:.1f}/40: session {row['session']} "
+                    f"dollar volume ${row['day_volume']:,.0f}, volume ratio "
+                    f"{row['volume_ratio']:.2f}x prior median, move "
+                    f"{row['price_change_24h']:+.2%}, range {row['range_pct']:.2%}"
+                )
+            else:
+                oi_delta = (
+                    f", OI {entry['oi_change_pct']:+.1%} since last snapshot"
+                    if "oi_change_pct" in entry
+                    else ""
+                )
+                lines.append(
+                    f"   market {heat['total']:.1f}/40: volume ${row['day_volume']:,.0f}, "
+                    f"turnover {row['turnover']:.2f}x OI, 24h {row['price_change_24h']:+.2%}, "
+                    f"funding {row['funding_annualized']:+.0%} ann.{oi_delta}"
+                )
         for unknown in entry["unknowns"]:
             lines.append(f"   unknown: {unknown}")
     return "\n".join(lines) + "\n"

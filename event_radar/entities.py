@@ -92,6 +92,18 @@ ENTITIES: dict[str, Entity] = {
     "CPI": Entity("CPI", "Consumer Price Index", ("Consumer Price Index", "inflation report"), "macro", 1.0,
                   (rel("QQQ", "rates expectations", .72, -1), rel("BTC", "liquidity expectations", .55, -1),
                    rel("TLT", "rates expectations", .78, -1))),
+    "PLTR": Entity("PLTR", "Palantir", ("Palantir",), "equity", .92,
+                   (rel("QQQ", "AI software beta", .46), rel("NVDA", "AI demand read-through", .4))),
+    "XRP": Entity("XRP", "XRP", ("Ripple",), "crypto", .9,
+                   (rel("BTC", "crypto beta", .58), rel("ETH", "crypto beta", .5))),
+    "PPI": Entity("PPI", "Producer Price Index", ("Producer Price Index",), "macro", 1.0,
+                  (rel("QQQ", "rates expectations", .62, -1), rel("TLT", "rates expectations", .7, -1))),
+    "PCE": Entity("PCE", "PCE Price Index", ("PCE price index", "personal consumption expenditures"), "macro", 1.0,
+                  (rel("QQQ", "Fed reaction function", .74, -1), rel("BTC", "liquidity expectations", .56, -1),
+                   rel("TLT", "rates expectations", .8, -1))),
+    "NFP": Entity("NFP", "Nonfarm Payrolls", ("nonfarm payrolls", "jobs report", "employment report"), "macro", 1.0,
+                  (rel("QQQ", "growth/rates tradeoff", .66), rel("BTC", "liquidity expectations", .5),
+                   rel("TLT", "rates expectations", .72, -1))),
 }
 
 

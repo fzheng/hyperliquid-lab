@@ -12,6 +12,7 @@ from event_radar.attention import (
     build_attention,
     event_attention,
     market_heat,
+    parse_equity_bars,
     parse_hyperliquid_contexts,
     render_attention,
 )
@@ -27,10 +28,12 @@ from event_radar.positioning import (
     parse_nasdaq_short_interest,
 )
 from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
+from event_radar.regime import classify_regime
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
 from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
 from event_radar.store import EventStore
+from event_radar.transmission import discover_second_order, transmission_graph
 from event_radar.validation import make_run, metrics_from_r, register_experiment, walk_forward_folds
 from event_radar.tickets import create_ticket, size_position, validate_ticket
 
@@ -670,6 +673,71 @@ class EventRadarTests(unittest.TestCase):
 
         ranked = rank_aoying_events([priced, hot], [], now=now)
         self.assertEqual(ranked[0]["title"], hot.title)
+
+    def test_transmission_graph_signs_and_second_order_discovery(self):
+        graph = transmission_graph(["CPI"], direction=1, max_depth=2)
+        qqq = next(row for row in graph if row["symbol"] == "QQQ")
+        self.assertEqual(qqq["implied_direction"], -1)
+        self.assertEqual(qqq["order"], "first_order")
+
+        rows = discover_second_order(
+            ["NVDA"],
+            direction=1,
+            attention_rows=[
+                {"symbol": "NVDA", "combined": 90, "market": {"price_change_24h": 0.18}},
+                {"symbol": "MU", "combined": 30, "market": {"price_change_24h": 0.01}},
+            ],
+            limit=10,
+        )
+        symbols = [row["symbol"] for row in rows]
+        self.assertIn("MU", symbols)
+        self.assertIn("SNDK", symbols)  # second order via MU/memory chain
+        nvda = next(row for row in rows if row["symbol"] == "NVDA")
+        self.assertEqual(nvda["state"], "already_hot")
+        mu = next(row for row in rows if row["symbol"] == "MU")
+        self.assertEqual(mu["state"], "attention_forming")
+        self.assertGreater(mu["discovery_score"], 0)
+
+    def test_regime_classifier_labels_and_sizing(self):
+        def rows(change, volume=2_000_000_000, turnover=1.2, funding=0.11):
+            return [
+                {
+                    "symbol": symbol,
+                    "price_change_24h": change,
+                    "day_volume": volume / 6,
+                    "open_interest_notional": volume / 6 / turnover,
+                    "turnover": turnover,
+                    "funding_annualized": funding,
+                }
+                for symbol in ["BTC", "ETH", "SOL", "HYPE", "XRP", "DOGE"]
+            ]
+
+        risk_on = classify_regime(rows(0.04), {"QQQ": 0.015, "SPY": 0.01, "SMH": 0.02, "TLT": 0.002})
+        self.assertIn(risk_on["label"], {"risk_on_trend", "risk_on_range"})
+        self.assertGreater(risk_on["fit"], 0.5)
+        self.assertGreater(risk_on["size_multiplier"], 0)
+
+        stress = classify_regime(rows(-0.06, volume=20_000_000, turnover=0.1), {"QQQ": -0.02})
+        self.assertEqual(stress["label"], "liquidity_stress")
+        self.assertEqual(stress["size_multiplier"], 0.0)
+
+        crowded = classify_regime(rows(0.05, funding=0.8), {"QQQ": 0.015})
+        self.assertEqual(crowded["label"], "euphoric_crowded")
+        self.assertGreater(crowded["crowding"], 0.7)
+
+    def test_equity_volume_heat(self):
+        bars = [
+            PriceBar("2026-12-10T14:30:00Z", 100, 101, 99, 100, 1000),
+            PriceBar("2026-12-11T14:30:00Z", 100, 102, 99, 101, 1000),
+            PriceBar("2026-12-12T14:30:00Z", 101, 110, 100, 108, 4000),
+        ]
+        row = parse_equity_bars("NVDA", bars)
+        self.assertEqual(row["asset_type"], "equity")
+        self.assertAlmostEqual(row["volume_ratio"], 4.0)
+        self.assertGreater(market_heat(row)["total"], 20)
+        ranked = build_attention([], market_rows=[row], limit=5)
+        self.assertEqual(ranked[0]["symbol"], "NVDA")
+        self.assertIn("volume ratio", render_attention(ranked))
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

@@ -10,6 +10,7 @@ from pathlib import Path
 from .alerts import alert_decision, build_alert, dispatch_alert, render_alert
 from .attention import (
     build_attention,
+    fetch_equity_contexts,
     fetch_hyperliquid_contexts,
     load_market_state,
     render_attention,
@@ -46,9 +47,11 @@ from .positioning import (
     render_positioning,
 )
 from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
+from .regime import classify_regime, fetch_equity_moves, render_regime
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
+from .transmission import discover_second_order, event_transmission, render_transmission
 from .universe import universe_summary
 from .validation import make_run, register_experiment, render_experiment
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
@@ -247,24 +250,38 @@ def cmd_universe(args) -> int:
     return 0
 
 
+def _market_rows(no_market=False, no_equities=False):
+    """Return (crypto_rows, combined_rows) for attention/regime use."""
+    if no_market:
+        return None, None
+    crypto_rows = None
+    combined = []
+    try:
+        crypto_rows = fetch_hyperliquid_contexts()
+        combined.extend(crypto_rows)
+    except Exception as exc:
+        print(f"crypto market heat unavailable ({exc})")
+    if not no_equities:
+        equity_rows, errors = fetch_equity_contexts()
+        combined.extend(equity_rows)
+        for error in errors:
+            print(f"equity heat unavailable: {error}")
+    return crypto_rows, combined or None
+
+
 def cmd_attention(args) -> int:
     store = _store(args)
     try:
         events = store.recent_events(limit=2000)
     finally:
         store.close()
-    market_rows = None
     previous = {}
+    state_path = Path(args.state) if args.state else PROJECT_ROOT / "data" / "attention_market_state.json"
     if not args.no_market:
-        state_path = Path(args.state) if args.state else PROJECT_ROOT / "data" / "attention_market_state.json"
         previous = load_market_state(state_path)
-        try:
-            market_rows = fetch_hyperliquid_contexts()
-        except Exception as exc:
-            print(f"market heat unavailable ({exc}); ranking on event attention only")
-            market_rows = None
-        if market_rows is not None:
-            save_market_state(state_path, market_rows)
+    crypto_rows, market_rows = _market_rows(args.no_market, args.no_equities)
+    if crypto_rows is not None:
+        save_market_state(state_path, crypto_rows)
     ranked = build_attention(
         events,
         market_rows=market_rows,
@@ -289,12 +306,7 @@ def cmd_aoying_score(args) -> int:
         events = store.recent_events(limit=2000)
     finally:
         store.close()
-    market_rows = None
-    if not args.no_market:
-        try:
-            market_rows = fetch_hyperliquid_contexts()
-        except Exception as exc:
-            print(f"market heat unavailable ({exc}); scoring without market confirmation")
+    crypto_rows, market_rows = _market_rows(args.no_market, args.no_equities)
     attention_rows = build_attention(
         events,
         market_rows=market_rows,
@@ -302,9 +314,100 @@ def cmd_aoying_score(args) -> int:
         baseline_hours=args.baseline_hours,
         limit=200,
     )
-    regime = {"label": args.regime, "fit": args.regime_fit} if args.regime else None
+    if args.regime:
+        regime = {"label": args.regime, "fit": args.regime_fit}
+    elif crypto_rows:
+        try:
+            equity_moves = {} if args.no_equities else fetch_equity_moves()
+        except Exception as exc:
+            print(f"equity regime unavailable ({exc}); crypto-only regime")
+            equity_moves = {}
+        regime = classify_regime(crypto_rows, equity_moves)
+        print(
+            f"regime {regime['label']} fit {regime['fit']:.2f} "
+            f"size x{regime['size_multiplier']}"
+        )
+    else:
+        regime = None
     scored = rank_aoying_events(events, attention_rows, regime=regime, limit=args.limit)
     text = render_aoying_scores(scored)
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def _attention_rows(store, hours=24, baseline_hours=72, no_market=False, no_equities=False):
+    events = store.recent_events(limit=2000)
+    _, market_rows = _market_rows(no_market, no_equities)
+    return events, build_attention(
+        events,
+        market_rows=market_rows,
+        recent_hours=hours,
+        baseline_hours=baseline_hours,
+        limit=200,
+    )
+
+
+def cmd_transmission(args) -> int:
+    symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    store = _store(args)
+    try:
+        _, attention_rows = _attention_rows(store, no_market=args.no_market, no_equities=args.no_equities)
+    finally:
+        store.close()
+    rows = discover_second_order(
+        symbols,
+        direction=args.direction,
+        attention_rows=attention_rows,
+        max_depth=args.depth,
+        limit=args.limit,
+    )
+    text = render_transmission(rows, title=f"Transmission discovery from {','.join(symbols)}")
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def cmd_transmission_event(args) -> int:
+    store = _store(args)
+    try:
+        found = store.get_event(args.event_id)
+        event = found[0] if found else None
+        if not event:
+            print("event not found")
+            return 1
+        _, attention_rows = _attention_rows(store, no_market=args.no_market, no_equities=args.no_equities)
+    finally:
+        store.close()
+    rows = event_transmission(event, attention_rows=attention_rows, limit=args.limit)
+    text = render_transmission(rows, title=f"Transmission for event {event.id[:10]}: {event.title}")
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def cmd_regime(args) -> int:
+    market_rows = fetch_hyperliquid_contexts()
+    equity_moves = {}
+    if not args.no_equities:
+        try:
+            equity_moves = fetch_equity_moves()
+        except Exception as exc:
+            print(f"equity regime unavailable ({exc}); crypto-only regime")
+    regime = classify_regime(market_rows, equity_moves)
+    text = render_regime(regime)
     print(text, end="")
     if args.out:
         out = Path(args.out)
@@ -1212,7 +1315,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hours", type=float, default=6.0, help="recent event window")
     p.add_argument("--baseline-hours", type=float, default=42.0)
     p.add_argument("--limit", type=int, default=20)
-    p.add_argument("--no-market", action="store_true", help="skip Hyperliquid market heat")
+    p.add_argument("--no-market", action="store_true", help="skip market heat")
+    p.add_argument("--no-equities", action="store_true", help="skip equity volume heat")
     p.add_argument("--state", default="", help="market snapshot state path for OI deltas")
     p.add_argument("--out", default="", help="also write the report to this markdown path")
     p.set_defaults(func=cmd_attention)
@@ -1226,8 +1330,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-market", action="store_true")
     p.add_argument("--regime", default="", help="manual regime label, e.g. risk_on")
     p.add_argument("--regime-fit", type=float, default=0.5, help="0 hostile to 1 supportive")
+    p.add_argument("--no-equities", action="store_true", help="skip equity index regime inputs")
     p.add_argument("--out", default="")
     p.set_defaults(func=cmd_aoying_score)
+
+    p = sub.add_parser("regime", help="classify regime/liquidity for event trading")
+    p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_regime)
+
+    p = sub.add_parser(
+        "transmission", help="discover first/second-order assets from source symbols"
+    )
+    p.add_argument("symbols", help="comma-separated source symbols, e.g. NVDA or BTC")
+    p.add_argument("--direction", type=int, default=0, choices=[-1, 0, 1])
+    p.add_argument("--depth", type=int, default=2)
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_transmission)
+
+    p = sub.add_parser(
+        "transmission-event", help="discover transmission assets for a stored event"
+    )
+    p.add_argument("event_id")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_transmission_event)
 
     p = sub.add_parser("sources", help="list configured feeds")
     p.add_argument("--source-file")

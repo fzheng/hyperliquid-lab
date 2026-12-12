@@ -102,7 +102,9 @@ AI 不负责：
 
 - `event_radar/`：事件存储、评分、传导、票据、outcome、验证登记
 - `event_radar/universe.py`：熬鹰系统默认 universe
-- `event_radar/attention.py`：热点/注意力/换手雷达（事件速度与来源广度 0-60 + Hyperliquid 全市场热度 0-40；无市场数据时标 unknown，不当作零热度）
+- `event_radar/attention.py`：热点/注意力/换手雷达（事件速度与来源广度 0-60 + Hyperliquid 全市场热度 + 股票成交量热度 0-40；无市场数据时标 unknown，不当作零热度）
+- `event_radar/regime.py`：regime/liquidity 判断（risk score、liquidity、trend、crowding、event friendliness、size multiplier、playbooks；`aoying-score` 默认自动接入）
+- `event_radar/transmission.py`：多跳传导图和二阶资产发现（path/channel/sign/lag，discovery score 奖励强传导+流动性+注意力形成，惩罚 already hot）
 - `event_radar/aoying.py`：熬鹰事件评分模型（credibility/surprise/attention/transmission/liquidity/crowded forced flow/regime/persistence，priced-in 惩罚，输出 ticket_candidate/watch/fade_or_trap_watch/ignore 和 blockers）
 - `event_radar/positioning.py`：期权/OI/short 定位证据
 - `event_radar/validation.py`：试验登记和 promotion gates
@@ -112,10 +114,10 @@ AI 不负责：
 
 后续功能按这个顺序判断价值：
 
-1. 热点/注意力/成交量雷达（v1 已落地：`attention` 命令；股票侧成交量热度待接）
+1. 热点/注意力/成交量雷达（v1 已落地：`attention` 命令；股票侧成交量热度已接：equity event/index nodes 的 session dollar volume、volume ratio、move、range）
 2. 熬鹰事件评分模型（v1 已落地：`aoying-score` 命令）
-3. 传导链和二阶资产发现
-4. regime / liquidity 判断
+3. 传导链和二阶资产发现（v1 已落地：`transmission` / `transmission-event` 命令）
+4. regime / liquidity 判断（v1 已落地：`regime` 命令）
 5. 定位拥挤和强制流识别
 6. 票据、outcome、验证闭环
 7. 执行和风控自动化
