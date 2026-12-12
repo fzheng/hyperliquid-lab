@@ -16,7 +16,9 @@ from .attention import (
     render_attention,
     save_market_state,
 )
-from .aoying import rank_aoying_events, render_aoying_scores
+from .aoying import aoying_score, rank_aoying_events, render_aoying_scores
+from .crowded import analyze_crypto, analyze_equity, rank_crowded, render_crowded
+from .draft import draft_ticket, render_draft
 from .daily import render_daily_report
 from .earnings import fetch_earnings_calendar
 from .entities import transmission_paths
@@ -52,7 +54,7 @@ from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, 
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
 from .transmission import discover_second_order, event_transmission, render_transmission
-from .universe import universe_summary
+from .universe import EQUITY_EVENT_NODES, universe_summary
 from .validation import make_run, register_experiment, render_experiment
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
 
@@ -389,6 +391,46 @@ def cmd_transmission_event(args) -> int:
         store.close()
     rows = event_transmission(event, attention_rows=attention_rows, limit=args.limit)
     text = render_transmission(rows, title=f"Transmission for event {event.id[:10]}: {event.title}")
+    print(text, end="")
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    return 0
+
+
+def cmd_crowded(args) -> int:
+    requested = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    crypto_rows, combined = _market_rows(args.no_market, args.no_equities)
+    market = {row["symbol"]: row for row in combined or []}
+    store = _store(args)
+    try:
+        snapshots_by_symbol: dict[str, dict[str, dict]] = {}
+        for snapshot in store.list_positioning_snapshots(limit=300):
+            symbol = snapshot.get("symbol")
+            kind = snapshot.get("kind")
+            if symbol and kind:
+                snapshots_by_symbol.setdefault(symbol, {}).setdefault(kind, snapshot)
+    finally:
+        store.close()
+
+    rows = []
+    if requested:
+        for symbol in requested:
+            row = market.get(symbol)
+            if row and row.get("asset_type") == "crypto":
+                rows.append(analyze_crypto(row))
+            else:
+                rows.append(analyze_equity(symbol, row, snapshots_by_symbol.get(symbol, {})))
+    else:
+        rows.extend(analyze_crypto(row) for row in crypto_rows or [])
+        for symbol in EQUITY_EVENT_NODES:
+            rows.append(
+                analyze_equity(symbol, market.get(symbol), snapshots_by_symbol.get(symbol, {}))
+            )
+    ranked = rank_crowded(rows, limit=args.limit)
+    text = render_crowded(ranked)
     print(text, end="")
     if args.out:
         out = Path(args.out)
@@ -872,6 +914,100 @@ def cmd_show(args) -> int:
     return 0
 
 
+def cmd_draft_ticket(args) -> int:
+    store = _store(args)
+    try:
+        found = store.get_event(args.event_id)
+        if not found:
+            print("Event not found")
+            return 1
+        event, score = found
+        events = store.recent_events(limit=2000)
+        snapshots_by_symbol: dict[str, dict[str, dict]] = {}
+        for snapshot in store.list_positioning_snapshots(limit=300):
+            if snapshot.get("symbol") and snapshot.get("kind"):
+                snapshots_by_symbol.setdefault(snapshot["symbol"], {}).setdefault(
+                    snapshot["kind"], snapshot
+                )
+    finally:
+        store.close()
+
+    crypto_rows, combined = _market_rows(args.no_market, args.no_equities)
+    market = {row["symbol"]: row for row in combined or []}
+    attention_rows = build_attention(
+        events, market_rows=combined, recent_hours=24, baseline_hours=72, limit=200
+    )
+    regime = None
+    if crypto_rows:
+        try:
+            equity_moves = {} if args.no_equities else fetch_equity_moves()
+        except Exception:
+            equity_moves = {}
+        regime = classify_regime(crypto_rows, equity_moves)
+    attention_by_symbol = {row["symbol"]: row for row in attention_rows}
+    scored = aoying_score(
+        event,
+        attention_row=attention_by_symbol.get(event.entities[0]) if event.entities else None,
+        regime=regime,
+    )
+    if scored["bucket"] == "ignore" and not args.force:
+        print(
+            f"draft blocked: aoying bucket ignore ({scored['total']:.1f}); "
+            "use --force only for research scaffolding"
+        )
+        print(f"blockers: {scored.get('blockers') or 'none'}")
+        return 2
+
+    transmission = event_transmission(event, attention_rows=attention_rows, limit=10)
+    symbol = (args.symbol or (transmission[0]["symbol"] if transmission else "")).upper()
+    if not symbol:
+        print("draft blocked: no transmission symbol; pass --symbol")
+        return 2
+    chosen = next((row for row in transmission if row["symbol"] == symbol), None)
+    direction = chosen["implied_direction"] if chosen else event.direction
+    side = args.side or ("long" if direction > 0 else "short" if direction < 0 else "")
+    if side not in {"long", "short"}:
+        print("draft blocked: direction unresolved; pass --side long|short after human judgment")
+        return 2
+
+    end = utcnow()
+    if symbol in CRYPTO_SYMBOLS or (market.get(symbol) or {}).get("asset_type") == "crypto":
+        bars = fetch_hyperliquid_bars(symbol, end - timedelta(days=2), end, interval="1m")
+        crowded = analyze_crypto(market[symbol]) if symbol in market else None
+    else:
+        bars, _provider = fetch_equity_bars(symbol, end - timedelta(days=10), end)
+        crowded = analyze_equity(symbol, market.get(symbol), snapshots_by_symbol.get(symbol, {}))
+
+    ticket, meta = draft_ticket(
+        event,
+        score,
+        symbol=symbol,
+        side=side,
+        bars=bars,
+        aoying=scored,
+        transmission=[chosen] if chosen else transmission[:1],
+        crowded=crowded,
+        regime=regime,
+        equity=args.equity,
+        risk_pct=args.risk_pct,
+        time_stop_hours=args.time_stop_hours,
+    )
+    print(render_draft(ticket, meta), end="")
+    if args.preview:
+        print("preview only; ticket not saved")
+        return 0
+    store = _store(args)
+    try:
+        store.save_ticket(ticket)
+        store.add_journal(
+            ticket.id, "auto_draft", "auto-draft created; mechanical levels; no order placed"
+        )
+    finally:
+        store.close()
+    print(f"saved draft ticket {ticket.id[:10]} status {ticket.status}")
+    return 0
+
+
 def cmd_ticket(args) -> int:
     store = _store(args)
     try:
@@ -1339,6 +1475,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="")
     p.set_defaults(func=cmd_regime)
 
+    p = sub.add_parser("crowded", help="crowded positioning / forced-flow radar")
+    p.add_argument("symbols", nargs="?", default="", help="optional comma-separated symbols")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_crowded)
+
     p = sub.add_parser(
         "transmission", help="discover first/second-order assets from source symbols"
     )
@@ -1508,6 +1652,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("show", help="show one event and transmission paths")
     p.add_argument("event_id")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser(
+        "draft-ticket", help="auto-draft a ticket from Aoying/transmission/crowded/regime"
+    )
+    p.add_argument("event_id")
+    p.add_argument("--symbol", default="")
+    p.add_argument("--side", choices=["long", "short"], default="")
+    p.add_argument("--equity", type=float)
+    p.add_argument("--risk-pct", type=float, default=0.25)
+    p.add_argument("--time-stop-hours", type=float, default=48.0)
+    p.add_argument("--force", action="store_true", help="draft even if Aoying bucket is ignore")
+    p.add_argument("--preview", action="store_true", help="do not save the draft")
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.set_defaults(func=cmd_draft_ticket)
 
     p = sub.add_parser("ticket", help="create a draft trade ticket from an event")
     p.add_argument("event_id")

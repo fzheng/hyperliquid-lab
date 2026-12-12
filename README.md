@@ -51,12 +51,23 @@ export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 python -m event_radar aoying-score --hours 24 --limit 20
 python -m event_radar transmission NVDA --direction 1
 python -m event_radar regime
+python -m event_radar crowded --limit 15
+python -m event_radar draft-ticket <event_id> --preview
 .venv/bin/python -m event_radar aoying-score --hours 24 --limit 20
 python -m event_radar transmission NVDA --direction 1
 python -m event_radar regime
+python -m event_radar crowded --limit 15
+python -m event_radar draft-ticket <event_id> --preview
 .venv/bin/python -m event_radar transmission NVDA --direction 1
 python -m event_radar regime
+python -m event_radar crowded --limit 15
+python -m event_radar draft-ticket <event_id> --preview
 .venv/bin/python -m event_radar regime
+python -m event_radar crowded --limit 15
+python -m event_radar draft-ticket <event_id> --preview
+.venv/bin/python -m event_radar crowded --limit 15
+python -m event_radar draft-ticket <event_id> --preview
+.venv/bin/python -m event_radar draft-ticket <event_id> --preview
 .venv/bin/python -m event_radar transmission BTC --direction 1
 .venv/bin/python -m event_radar calendar --days 30
 .venv/bin/python -m event_radar watch --once --min-score 55 --verbose

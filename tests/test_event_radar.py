@@ -16,7 +16,9 @@ from event_radar.attention import (
     parse_hyperliquid_contexts,
     render_attention,
 )
+from event_radar.crowded import analyze_crypto, analyze_equity
 from event_radar.daily import render_daily_report
+from event_radar.draft import draft_ticket, propose_levels
 from event_radar.exchanges import parse_binance_articles, parse_okx_announcements
 from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
 from event_radar.models import Event, Ticket, iso, utcnow
@@ -738,6 +740,83 @@ class EventRadarTests(unittest.TestCase):
         ranked = build_attention([], market_rows=[row], limit=5)
         self.assertEqual(ranked[0]["symbol"], "NVDA")
         self.assertIn("volume ratio", render_attention(ranked))
+
+    def test_crowded_forced_flow_labels(self):
+        short_crowded = analyze_crypto(
+            {
+                "symbol": "BABY",
+                "funding_annualized": -8.0,
+                "turnover": 2.9,
+                "price_change_24h": -0.11,
+                "day_volume": 1_300_000,
+            }
+        )
+        self.assertEqual(short_crowded["label"], "crowded_short")
+        self.assertGreater(short_crowded["trap_score"], 70)
+
+        squeeze = analyze_equity(
+            "XYZ",
+            {"volume_ratio": 2.0, "price_change_24h": 0.06},
+            {
+                "short_interest": {
+                    "summary": {"days_to_cover_computed": 4.0, "change_pct": 10.0}
+                },
+                "options": {
+                    "summary": {
+                        "put_call_volume_ratio": 0.5,
+                        "put_call_oi_ratio": 0.8,
+                        "call_premium_proxy": 10_000_000,
+                        "put_premium_proxy": 2_000_000,
+                    }
+                },
+            },
+        )
+        self.assertEqual(squeeze["label"], "short_squeeze_fuel")
+        self.assertIn("buyer/seller", " ".join(squeeze["unknowns"]))
+
+    def test_auto_draft_levels_stay_research_only(self):
+        bars = [
+            PriceBar(f"2026-12-12T14:{minute:02d}:00Z", 100, 101, 99, 100, 1000)
+            for minute in range(30)
+        ]
+        levels = propose_levels(bars, "long")
+        self.assertLess(levels["invalidation"], levels["trigger"])
+        self.assertGreater(levels["target"], levels["trigger"])
+        self.assertAlmostEqual(
+            (levels["target"] - levels["trigger"])
+            / (levels["trigger"] - levels["invalidation"]),
+            2.0,
+        )
+        event = Event(
+            title="NVDA raises guidance",
+            body="",
+            source="test",
+            source_type="manual",
+            url="",
+            published_at="2026-12-12T14:00:00Z",
+            observed_at="2026-12-12T14:01:00Z",
+            entities=["NVDA"],
+            direction=1,
+            credibility=0.9,
+            surprise=0.8,
+            priced_in=0.2,
+            positioning=0.2,
+        )
+        from event_radar.scoring import score_event
+
+        ticket, meta = draft_ticket(
+            event,
+            score_event(event),
+            symbol="NVDA",
+            side="long",
+            bars=bars,
+            regime={"label": "risk_on_range", "fit": 0.41, "size_multiplier": 0.4},
+            equity=100_000,
+            risk_pct=0.25,
+        )
+        self.assertEqual(ticket.status, "draft_research")
+        self.assertAlmostEqual(meta["effective_risk_pct"], 0.1)
+        self.assertIn("mechanical", " ".join(meta["human_blockers"]))
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
