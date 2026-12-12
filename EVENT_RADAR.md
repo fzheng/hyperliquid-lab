@@ -40,8 +40,14 @@ python -m event_radar hyperliquid-universe
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
-# 事件后价格反应：crypto 直接拉 Hyperliquid 1m K 线；股票可用 OHLCV CSV
+# 股票/crypto 分钟级价格：默认 crypto 走 Hyperliquid，股票走 Yahoo；
+# 本地 .env 配了 Alpaca/Polygon key 时自动优先用对应数据商
+python -m event_radar prices MU --days 5
+python -m event_radar prices AVGO --provider yahoo --days 5
+
+# 事件后价格反应：auto 按 symbol 选择 Hyperliquid 或股票价格源；CSV 仍可用
 python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
+python -m event_radar reaction <event_id_prefix> --symbol AVGO
 python -m event_radar reaction <event_id_prefix> --symbol MU --csv data/MU_1m.csv
 python -m event_radar reactions
 
@@ -144,7 +150,8 @@ python -m event_radar watch --interval 300 --min-score 60 --sec --earnings-days 
 - Hyperliquid 公开 `metaAndAssetCtxs`：funding、OI、mark、成交量；只读，不碰账户和订单
 - SEC EDGAR submissions API：ticker → CIK 映射缓存、8-K/10-Q/10-K、Item 代码、accession、acceptance time、原文链接；请求间隔至少 0.15 秒，低于 SEC 10 req/s 上限
 - Nasdaq 财报日历：未来事件单独存 `calendar_events` 表，不混进已发生事件评分；默认 watchlist 为 NVDA、AVGO、MU、SNDK、MSFT、META、AMZN、GOOGL、TSLA、COIN、MSTR
-- 价格反应：Hyperliquid 公开 K 线或 OHLCV CSV，计算事件后 1/5/15/60/240/1440 分钟收益、24 小时最大上冲/回撤、60 分钟成交量比和 priced-in 启发式估计；反应单独存 `reactions` 表，不改写原始事件的首次观测评分
+- 价格反应：Hyperliquid 公开 K 线、股票 1 分钟价格或 OHLCV CSV，计算事件后 1/5/15/60/240/1440 分钟收益、24 小时最大上冲/回撤、60 分钟成交量比和 priced-in 启发式估计；反应单独存 `reactions` 表，不改写原始事件的首次观测评分
+- 股票分钟级价格：Yahoo chart JSON 为默认 keyless 源（非官方、含盘前盘后、1m 历史有限、按 7 天分块）；本地 `.env` 配 `ALPACA_API_KEY_ID`/`ALPACA_API_SECRET_KEY` 或 `POLYGON_API_KEY` 后 auto 优先使用数据商。`prices` 会把 bars 合并缓存到 `data/prices/<SYMBOL>_1m.csv`，reaction 拉取时也会缓存
 - 新闻 RSS：CNBC、MarketWatch、CoinDesk headline flow，带近重复标题聚类
 - X/news webhook：本地 token 保护的 HTTP 接收器、批量 payload、JSONL 导入、作者可信度先验和关键词 surprise/direction 先验
 - 宏观日历：Nasdaq 美国经济日历按 importance 过滤 CPI/PPI/PCE/NFP/FOMC/零售/ISM/JOLTS/初请/EIA 等，保留 consensus/previous；Fed 官方 FOMC 日历解析决议日和 SEP 会议。Nasdaq 经济日历同样是非官方网站 JSON，时间按 ET 展示，交易前回一手源核对
@@ -169,7 +176,7 @@ Nasdaq 财报日历是网站公开 JSON、不是正式 API 产品，字段和可
 1. Coinbase 官方公告源或 API；当前 blog RSS 被 Cloudflare 拦截。
 2. X 官方 API 或可信数据商接入；当前 webhook 需要外部自动化工具把帖子推进来。
 3. 期权流、short interest、借币费率、链上大额转账。
-4. 股票分钟级价格源：当前股票反应需要导入 OHLCV CSV；接券商/数据商后可自动拉取。
+4. 股票价格源生产化：给 Alpaca/Polygon 配 key 并验证 SIP/延迟权限；Yahoo 只适合研究和复盘，不适合执行。
 5. 用真实票据结果校准 priced-in 启发式和评分权重；样本少时只修流程泄漏，不拟合噪声。
 
 ## 评分与纪律

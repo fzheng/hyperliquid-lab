@@ -48,7 +48,9 @@ export EVENT_RADAR_SEC_USER_AGENT="Your Name your-email@example.org"
 .venv/bin/python -m event_radar exchange-announcements --days 14
 .venv/bin/python -m event_radar hyperliquid-universe
 .venv/bin/python -m event_radar calendar --days 30
+.venv/bin/python -m event_radar prices MU --days 5
 .venv/bin/python -m event_radar reaction <event_id_prefix> --symbol BTC --interval 1m
+.venv/bin/python -m event_radar reaction <event_id_prefix> --symbol AVGO
 .venv/bin/python -m event_radar webhook --host 127.0.0.1 --port 8787
 .venv/bin/python -m event_radar list --min-score 45 --limit 20
 .venv/bin/python -m event_radar outcome <ticket_id_prefix> --status skipped --reason "gap above pass level"

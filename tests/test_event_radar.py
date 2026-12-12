@@ -11,6 +11,7 @@ from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
 from event_radar.models import Event, Ticket, iso, utcnow
 from event_radar.newsflow import event_from_payload, is_near_duplicate
 from event_radar.outcomes import build_outcome, review_outcomes
+from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
 from event_radar.sec import SecConfigurationError, filing_events_from_submissions, sec_user_agent
@@ -363,6 +364,42 @@ class EventRadarTests(unittest.TestCase):
         )
         self.assertEqual(okx[0].direction, -1)
         self.assertIn("delisting", okx[0].tags)
+
+    def test_equity_price_parsers(self):
+        yahoo = parse_yahoo_chart(
+            {
+                "chart": {
+                    "result": [
+                        {
+                            "timestamp": [1797000000, 1797000060],
+                            "indicators": {
+                                "quote": [
+                                    {
+                                        "open": [100, 101],
+                                        "high": [102, 103],
+                                        "low": [99, 100],
+                                        "close": [101, None],
+                                        "volume": [1000, 0],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        )
+        self.assertEqual(len(yahoo), 1)
+        self.assertEqual(yahoo[0].close, 101)
+
+        alpaca = parse_alpaca_bars(
+            {"bars": {"MU": [{"t": "2026-12-11T21:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10}]}},
+            "MU",
+        )
+        self.assertEqual(alpaca[0].close, 2)
+        polygon = parse_polygon_bars(
+            {"results": [{"t": 1797000000000, "o": 1, "h": 2, "l": 1, "c": 2, "v": 10}]}
+        )
+        self.assertEqual(polygon[0].close, 2)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

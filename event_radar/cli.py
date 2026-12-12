@@ -27,6 +27,7 @@ from .outcomes import (
     render_outcome,
     render_review,
 )
+from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
@@ -359,6 +360,28 @@ def cmd_calendar(args) -> int:
     return 0
 
 
+def cmd_prices(args) -> int:
+    symbol = args.symbol.upper()
+    end = parse_dt(args.end) if args.end else utcnow()
+    start = parse_dt(args.start) if args.start else end - timedelta(days=args.days)
+    if symbol in CRYPTO_SYMBOLS and args.provider in {"auto", "hyperliquid"}:
+        bars = fetch_hyperliquid_bars(symbol, start, end, interval="1m")
+        source = "Hyperliquid 1m candles"
+    else:
+        provider = "auto" if args.provider in {"auto", "equity"} else args.provider
+        bars, source = fetch_equity_bars(symbol, start, end, provider=provider, feed=args.feed)
+    path = cache_bars_csv(symbol, bars, args.out or None)
+    if bars:
+        print(
+            f"{symbol}: {len(bars)} bars from {source}; "
+            f"{bars[0].timestamp} -> {bars[-1].timestamp}; last close {bars[-1].close:g}"
+        )
+    else:
+        print(f"{symbol}: no bars returned from {source}")
+    print(f"Cached merged CSV: {path}")
+    return 0
+
+
 def cmd_reaction(args) -> int:
     store = _store(args)
     try:
@@ -380,8 +403,18 @@ def cmd_reaction(args) -> int:
             end = min(utcnow(), event_dt + timedelta(hours=args.forward_hours))
             if end <= start:
                 end = start + timedelta(hours=1)
-            bars = fetch_hyperliquid_bars(symbol, start, end, interval=args.interval)
-            source = f"Hyperliquid {args.interval} candles"
+            provider = args.provider
+            if provider == "auto":
+                provider = "hyperliquid" if symbol in CRYPTO_SYMBOLS else "equity"
+            if provider == "hyperliquid":
+                bars = fetch_hyperliquid_bars(symbol, start, end, interval=args.interval)
+                source = f"Hyperliquid {args.interval} candles"
+            else:
+                equity_provider = "auto" if provider == "equity" else provider
+                bars, source = fetch_equity_bars(
+                    symbol, start, end, provider=equity_provider, feed=args.feed
+                )
+                cache_bars_csv(symbol, bars)
         reaction = compute_reaction(event, symbol, bars, source)
         store.save_reaction(reaction)
         print(render_reaction(reaction))
@@ -843,10 +876,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=100)
     p.set_defaults(func=cmd_calendar)
 
+    p = sub.add_parser("prices", help="fetch and cache 1-minute price bars")
+    p.add_argument("symbol")
+    p.add_argument("--days", type=float, default=5.0)
+    p.add_argument("--start", default="", help="ISO timestamp; overrides --days")
+    p.add_argument("--end", default="", help="ISO timestamp; default now")
+    p.add_argument(
+        "--provider",
+        choices=["auto", "equity", "hyperliquid", "yahoo", "alpaca", "polygon"],
+        default="auto",
+    )
+    p.add_argument("--feed", default="iex", help="Alpaca feed: iex or sip")
+    p.add_argument("--out", default="", help="CSV path; default data/prices/<SYMBOL>_1m.csv")
+    p.set_defaults(func=cmd_prices)
+
     p = sub.add_parser("reaction", help="measure post-event price reaction and priced-in estimate")
     p.add_argument("event_id")
     p.add_argument("--symbol", default="", help="default: first event entity")
-    p.add_argument("--csv", default="", help="OHLCV CSV instead of Hyperliquid candles")
+    p.add_argument("--csv", default="", help="OHLCV CSV instead of fetched candles")
+    p.add_argument(
+        "--provider",
+        choices=["auto", "equity", "hyperliquid", "yahoo", "alpaca", "polygon"],
+        default="auto",
+        help="auto: crypto -> Hyperliquid, equities -> Alpaca/Polygon if keyed else Yahoo",
+    )
+    p.add_argument("--feed", default="iex", help="Alpaca feed: iex or sip")
     p.add_argument("--interval", default="1m", help="Hyperliquid candle interval")
     p.add_argument("--lookback-hours", type=float, default=4.0)
     p.add_argument("--forward-hours", type=float, default=25.0)
