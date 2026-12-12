@@ -74,6 +74,9 @@ from .xsource import (
     newest_id,
     save_accounts,
     save_state,
+    current_user_token,
+    refresh_oauth_tokens,
+    run_oauth_login,
     x_status,
 )
 from .tickets import create_ticket, render_report, render_ticket, validate_ticket
@@ -627,13 +630,42 @@ def cmd_x_accounts(args) -> int:
     return 0
 
 
+def cmd_x_auth_login(args) -> int:
+    try:
+        result = run_oauth_login(redirect_uri=args.redirect_uri, timeout_seconds=args.timeout)
+    except XApiError as exc:
+        print(str(exc))
+        return 2
+    print(
+        "X OAuth saved locally: "
+        f"scope={result.get('scope')} expires_in={result.get('expires_in')} "
+        f"refresh_token={'yes' if result.get('has_refresh_token') else 'no'}"
+    )
+    print("Tokens are in data/x_oauth.json (chmod 600), not printed.")
+    return 0
+
+
+def cmd_x_refresh(args) -> int:
+    try:
+        tokens = refresh_oauth_tokens()
+    except XApiError as exc:
+        print(str(exc))
+        return 2
+    print(
+        "X OAuth refreshed: "
+        f"scope={tokens.get('scope')} expires_in={tokens.get('expires_in')} "
+        f"refresh_token={'rotated and saved' if tokens.get('refresh_token') else 'not returned'}"
+    )
+    return 0
+
+
 def cmd_x_fetch(args) -> int:
     mode = args.mode
-    token = os.environ.get("X_USER_ACCESS_TOKEN", "") if mode == "home" else (
-        os.environ.get("X_BEARER_TOKEN", "") or os.environ.get("X_USER_ACCESS_TOKEN", "")
+    token = current_user_token() if mode == "home" else (
+        os.environ.get("X_BEARER_TOKEN", "") or current_user_token()
     )
     if not token:
-        needed = "X_USER_ACCESS_TOKEN" if mode == "home" else "X_BEARER_TOKEN or X_USER_ACCESS_TOKEN"
+        needed = "X OAuth login (x-auth-login) or X_USER_ACCESS_TOKEN" if mode == "home" else "X_BEARER_TOKEN or X OAuth login"
         print(f"X fetch blocked: set {needed} in local .env. See X_SOURCE.md.")
         return 2
     client = XClient(token)
@@ -1863,6 +1895,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--add", default="")
     p.add_argument("--remove", default="")
     p.set_defaults(func=cmd_x_accounts)
+
+    p = sub.add_parser("x-auth-login", help="OAuth PKCE login for X home timeline")
+    p.add_argument("--redirect-uri", default="")
+    p.add_argument("--timeout", type=int, default=300)
+    p.set_defaults(func=cmd_x_auth_login)
+
+    p = sub.add_parser("x-refresh", help="refresh stored X OAuth token")
+    p.set_defaults(func=cmd_x_refresh)
 
     p = sub.add_parser("x-fetch", help="fetch X home timeline or watchlist into event radar")
     p.add_argument("--mode", choices=["home", "watchlist"], default="watchlist")

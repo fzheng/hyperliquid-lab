@@ -41,7 +41,7 @@ from event_radar.store import EventStore
 from event_radar.transmission import discover_second_order, transmission_graph
 from event_radar.validation import make_run, metrics_from_r, register_experiment, walk_forward_folds
 from event_radar.tickets import create_ticket, size_position, validate_ticket
-from event_radar.xsource import events_from_x_payload, newest_id
+from event_radar.xsource import build_authorize_url, events_from_x_payload, newest_id, pkce_pair
 
 
 class EventRadarTests(unittest.TestCase):
@@ -935,6 +935,22 @@ class EventRadarTests(unittest.TestCase):
         self.assertIn("NVDA", events[0].entities)
         self.assertEqual(events[0].direction, 1)
         self.assertEqual(newest_id(payload), "123")
+
+    def test_x_oauth_pkce_url(self):
+        verifier, challenge = pkce_pair()
+        self.assertGreaterEqual(len(verifier), 43)
+        self.assertNotIn("=", challenge)
+        with tempfile.TemporaryDirectory() as tmp:
+            pending = Path(tmp) / "pending.json"
+            auth = build_authorize_url(
+                client_id="client123",
+                redirect_uri="http://127.0.0.1:8765/callback",
+                pending_path=pending,
+            )
+            self.assertIn("code_challenge_method=S256", auth["url"])
+            self.assertIn("follows.read", auth["url"])
+            self.assertIn("offline.access", auth["url"])
+            self.assertTrue(pending.exists())
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

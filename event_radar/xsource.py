@@ -77,7 +77,11 @@ def save_state(state: dict[str, Any], path: str | Path | None = None) -> Path:
 
 def x_status() -> dict[str, Any]:
     return {
-        "user_token_configured": bool(os.environ.get("X_USER_ACCESS_TOKEN")),
+        "user_token_configured": bool(
+            os.environ.get("X_USER_ACCESS_TOKEN") or DEFAULT_OAUTH_FILE.exists()
+        ),
+        "oauth_token_file": str(DEFAULT_OAUTH_FILE),
+        "client_id_configured": bool(os.environ.get("X_CLIENT_ID")),
         "app_bearer_configured": bool(os.environ.get("X_BEARER_TOKEN")),
         "user_id_configured": bool(os.environ.get("X_USER_ID")),
         "watch_accounts": load_accounts(),
@@ -231,3 +235,233 @@ def newest_id(payload: dict) -> str:
         return str(meta["newest_id"])
     ids = [str(post.get("id")) for post in payload.get("data") or [] if post.get("id")]
     return max(ids, key=lambda value: int(value)) if ids else ""
+
+
+# ---- OAuth 2.0 Authorization Code + PKCE (home timeline) ----
+
+import base64
+import hashlib
+import secrets
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+DEFAULT_OAUTH_FILE = PROJECT_ROOT / "data" / "x_oauth.json"
+DEFAULT_PENDING_FILE = PROJECT_ROOT / "data" / "x_oauth_pending.json"
+DEFAULT_REDIRECT_URI = "http://127.0.0.1:8765/callback"
+DEFAULT_SCOPES = "tweet.read users.read follows.read offline.access"
+AUTHORIZE_URL = "https://x.com/i/oauth2/authorize"
+TOKEN_URL = "https://api.x.com/2/oauth2/token"
+
+
+def _write_private_json(path: Path, data: dict[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return path
+
+
+def load_oauth_tokens(path: str | Path | None = None) -> dict[str, Any]:
+    token_path = Path(path) if path else DEFAULT_OAUTH_FILE
+    if not token_path.exists():
+        return {}
+    try:
+        return json.loads(token_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_oauth_tokens(tokens: dict[str, Any], path: str | Path | None = None) -> Path:
+    data = dict(tokens)
+    if data.get("expires_in") and not data.get("expires_at"):
+        data["expires_at"] = int(time.time()) + int(data["expires_in"])
+    data["saved_at"] = int(time.time())
+    return _write_private_json(Path(path) if path else DEFAULT_OAUTH_FILE, data)
+
+
+def pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(64)[:96]
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    return verifier, challenge
+
+
+def build_authorize_url(
+    *,
+    client_id: str = "",
+    redirect_uri: str = "",
+    scopes: str = DEFAULT_SCOPES,
+    pending_path: str | Path | None = None,
+) -> dict[str, str]:
+    client_id = client_id or os.environ.get("X_CLIENT_ID", "")
+    redirect_uri = redirect_uri or os.environ.get("X_REDIRECT_URI", DEFAULT_REDIRECT_URI)
+    if not client_id:
+        raise XApiError("set X_CLIENT_ID in local .env before x-auth-login")
+    verifier, challenge = pkce_pair()
+    state = secrets.token_urlsafe(32)
+    pending = {
+        "state": state,
+        "code_verifier": verifier,
+        "redirect_uri": redirect_uri,
+        "scopes": scopes,
+        "created_at": int(time.time()),
+    }
+    _write_private_json(Path(pending_path) if pending_path else DEFAULT_PENDING_FILE, pending)
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": scopes,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    return {
+        "url": f"{AUTHORIZE_URL}?{urllib.parse.urlencode(params)}",
+        "state": state,
+        "redirect_uri": redirect_uri,
+        "scopes": scopes,
+    }
+
+
+def _token_request(form: dict[str, str]) -> dict[str, Any]:
+    client_id = os.environ.get("X_CLIENT_ID", "")
+    client_secret = os.environ.get("X_CLIENT_SECRET", "")
+    if not client_id:
+        raise XApiError("set X_CLIENT_ID in local .env")
+    body = dict(form)
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "event-radar/0.1",
+        "Accept": "application/json",
+    }
+    if client_secret:
+        basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+        headers["Authorization"] = f"Basic {basic}"
+    else:
+        body["client_id"] = client_id
+    request = urllib.request.Request(
+        TOKEN_URL,
+        data=urllib.parse.urlencode(body).encode(),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise XApiError(f"X token HTTP {exc.code}: {detail}") from exc
+    except Exception as exc:
+        raise XApiError(f"X token request failed: {exc}") from exc
+
+
+def exchange_code(
+    code: str,
+    state: str = "",
+    *,
+    pending_path: str | Path | None = None,
+    token_path: str | Path | None = None,
+) -> dict[str, Any]:
+    pending_file = Path(pending_path) if pending_path else DEFAULT_PENDING_FILE
+    if not pending_file.exists():
+        raise XApiError("no pending OAuth state; run x-auth-login first")
+    pending = json.loads(pending_file.read_text(encoding="utf-8"))
+    if state and state != pending.get("state"):
+        raise XApiError("OAuth state mismatch; aborting")
+    if int(time.time()) - int(pending.get("created_at") or 0) > 900:
+        raise XApiError("pending OAuth state expired; run x-auth-login again")
+    tokens = _token_request(
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": pending["redirect_uri"],
+            "code_verifier": pending["code_verifier"],
+        }
+    )
+    save_oauth_tokens(tokens, token_path)
+    try:
+        pending_file.unlink()
+    except OSError:
+        pass
+    return tokens
+
+
+def refresh_oauth_tokens(token_path: str | Path | None = None) -> dict[str, Any]:
+    tokens = load_oauth_tokens(token_path)
+    refresh_token = tokens.get("refresh_token") or os.environ.get("X_REFRESH_TOKEN", "")
+    if not refresh_token:
+        raise XApiError("no refresh token stored; run x-auth-login with offline.access")
+    refreshed = _token_request(
+        {"grant_type": "refresh_token", "refresh_token": refresh_token}
+    )
+    # Refresh tokens rotate: always persist the newest one immediately.
+    save_oauth_tokens(refreshed, token_path)
+    return refreshed
+
+
+def current_user_token(*, refresh_if_needed: bool = True) -> str:
+    tokens = load_oauth_tokens()
+    access_token = tokens.get("access_token") or os.environ.get("X_USER_ACCESS_TOKEN", "")
+    expires_at = int(tokens.get("expires_at") or 0)
+    if access_token and (not expires_at or expires_at > int(time.time()) + 60):
+        return access_token
+    if refresh_if_needed and (tokens.get("refresh_token") or os.environ.get("X_REFRESH_TOKEN")):
+        return str(refresh_oauth_tokens().get("access_token") or "")
+    return access_token
+
+
+def run_oauth_login(*, redirect_uri: str = "", timeout_seconds: int = 300) -> dict[str, Any]:
+    auth = build_authorize_url(redirect_uri=redirect_uri)
+    parsed = urllib.parse.urlparse(auth["redirect_uri"])
+    if parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise XApiError("local login receiver requires a localhost redirect URI")
+    result: dict[str, Any] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            code = (query.get("code") or [""])[0]
+            state = (query.get("state") or [""])[0]
+            error = (query.get("error") or [""])[0]
+            if error:
+                result["error"] = error
+                body = b"X authorization failed. You can close this tab."
+            elif code:
+                try:
+                    tokens = exchange_code(code, state)
+                    result["tokens"] = {
+                        "scope": tokens.get("scope"),
+                        "expires_in": tokens.get("expires_in"),
+                        "has_refresh_token": bool(tokens.get("refresh_token")),
+                    }
+                    body = b"X authorization saved locally. You can close this tab."
+                except Exception as exc:
+                    result["error"] = str(exc)
+                    body = b"X token exchange failed. Check the terminal."
+            else:
+                body = b"Waiting for X authorization code."
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = HTTPServer((parsed.hostname, parsed.port or 80), Handler)
+    server.timeout = timeout_seconds
+    print("Open this URL in your browser and authorize:")
+    print(auth["url"])
+    print(f"Waiting for callback on {auth['redirect_uri']} ...")
+    try:
+        server.handle_request()
+    finally:
+        server.server_close()
+    if result.get("error"):
+        raise XApiError(str(result["error"]))
+    if not result.get("tokens"):
+        raise XApiError("OAuth callback timed out or returned no code")
+    return result["tokens"]

@@ -11,22 +11,27 @@
 - 必须是 OAuth 2.0 user-context token，不能用 app-only bearer。
 - Scopes：`tweet.read users.read follows.read`；要长期运行再加 `offline.access` 拿 refresh token。
 - `{id}` 必须是 token 所属用户自己的 id。
-- 本地 `.env`：
+- 先在 X Developer Console 建 app，启用 OAuth 2.0，callback 填
+  `http://127.0.0.1:8765/callback`，本地 `.env` 填：
 
 ```bash
-X_USER_ACCESS_TOKEN=
-X_USER_ID=
+X_CLIENT_ID=
+X_CLIENT_SECRET=
+X_REDIRECT_URI=http://127.0.0.1:8765/callback
 ```
 
-- 运行：
+- 本地授权（PKCE + localhost callback，token 存 `data/x_oauth.json`，chmod 600）：
 
 ```bash
+.venv/bin/python -m event_radar x-auth-login
 .venv/bin/python -m event_radar x-status
 .venv/bin/python -m event_radar x-fetch --mode home --max-results 50
+.venv/bin/python -m event_radar x-refresh
 ```
 
-注意：access token 通常约 2 小时过期。没有 refresh 流程时，这条路线适合手动/短期测试；
-要做每 6 小时自动总结，需要补 OAuth PKCE 授权 + refresh token 安全存储，或改走 watchlist。
+access token 约 2 小时过期；`x-fetch --mode home` 会在过期前自动 refresh。
+refresh token 会轮换，系统每次 refresh 后立即保存新 token。授权 code 只有约 30 秒，
+所以 callback 收到后会立刻换 token。
 
 ### 2. Watchlist accounts（推荐先落地）
 
