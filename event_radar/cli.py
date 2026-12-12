@@ -17,6 +17,7 @@ from .attention import (
     save_market_state,
 )
 from .aoying import aoying_score, rank_aoying_events, render_aoying_scores
+from .aoying_daily import build_aoying_daily, render_aoying_daily
 from .crowded import analyze_crypto, analyze_equity, rank_crowded, render_crowded
 from .draft import draft_ticket, render_draft
 from .daily import render_daily_report
@@ -1249,6 +1250,45 @@ def cmd_seed_demo(args) -> int:
     return 0
 
 
+def _aoying_daily_text(store, no_market=False, no_equities=False, limit=10, report_date=None):
+    crypto_rows, combined = _market_rows(no_market, no_equities)
+    equity_moves = {}
+    if crypto_rows and not no_equities:
+        try:
+            equity_moves = fetch_equity_moves()
+        except Exception as exc:
+            print(f"equity regime unavailable ({exc})")
+    data = build_aoying_daily(
+        store,
+        crypto_rows=crypto_rows,
+        market_rows=combined,
+        equity_moves=equity_moves,
+        report_date=report_date,
+        limit=limit,
+    )
+    return render_aoying_daily(data)
+
+
+def cmd_aoying_daily(args) -> int:
+    store = _store(args)
+    try:
+        report = _aoying_daily_text(
+            store,
+            no_market=args.no_market,
+            no_equities=args.no_equities,
+            limit=args.limit,
+        )
+    finally:
+        store.close()
+    print(report, end="")
+    if args.out:
+        path = Path(args.out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(report, encoding="utf-8")
+        print(f"Wrote {path}")
+    return 0
+
+
 def cmd_daily_report(args) -> int:
     report_date = date.fromisoformat(args.date) if args.date else None
     store = _store(args)
@@ -1261,6 +1301,14 @@ def cmd_daily_report(args) -> int:
             calendar_days=args.calendar_days,
             limit=args.limit,
         )
+        if args.aoying:
+            report += "\n" + _aoying_daily_text(
+                store,
+                no_market=args.no_market,
+                no_equities=args.no_equities,
+                limit=10,
+                report_date=report_date,
+            )
     finally:
         store.close()
     out = args.out
@@ -1386,6 +1434,16 @@ def cmd_watch(args) -> int:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(report, encoding="utf-8")
                     print(f"Daily report updated: {path}")
+                if args.aoying_daily:
+                    report = _aoying_daily_text(store, limit=10)
+                    from datetime import datetime
+                    from zoneinfo import ZoneInfo
+
+                    day = datetime.now(ZoneInfo("America/New_York")).date()
+                    path = PROJECT_ROOT / "data" / "reports" / f"{day.isoformat()}-aoying.md"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(report, encoding="utf-8")
+                    print(f"Aoying daily updated: {path}")
             finally:
                 store.close()
             if args.once:
@@ -1779,6 +1837,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="comma-separated symbols for options/short snapshots each cycle, e.g. NVDA,COIN",
     )
     p.add_argument("--daily-report", action="store_true", help="refresh today's daily report each cycle")
+    p.add_argument("--aoying-daily", action="store_true", help="refresh integrated Aoying daily each cycle")
     p.add_argument("--verbose", action="store_true", help="print suppressed alert reasons")
     p.set_defaults(func=cmd_watch)
 
@@ -1794,7 +1853,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--calendar-days", type=int, default=7)
     p.add_argument("--limit", type=int, default=30)
     p.add_argument("--out", default="", help="default data/reports/<date>.md")
+    p.add_argument("--aoying", action="store_true", help="append integrated Aoying daily section")
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
     p.set_defaults(func=cmd_daily_report)
+
+    p = sub.add_parser("aoying-daily", help="integrated Aoying daily report")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--no-market", action="store_true")
+    p.add_argument("--no-equities", action="store_true")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_aoying_daily)
     return parser
 
 

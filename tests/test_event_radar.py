@@ -16,6 +16,7 @@ from event_radar.attention import (
     parse_hyperliquid_contexts,
     render_attention,
 )
+from event_radar.aoying_daily import build_aoying_daily, render_aoying_daily
 from event_radar.crowded import analyze_crypto, analyze_equity
 from event_radar.daily import render_daily_report
 from event_radar.draft import draft_ticket, propose_levels
@@ -817,6 +818,19 @@ class EventRadarTests(unittest.TestCase):
         self.assertEqual(ticket.status, "draft_research")
         self.assertAlmostEqual(meta["effective_risk_pct"], 0.1)
         self.assertIn("mechanical", " ".join(meta["human_blockers"]))
+
+    def test_aoying_daily_integrates_sections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EventStore(Path(tmp) / "radar.db")
+            try:
+                data = build_aoying_daily(store, crypto_rows=[], market_rows=[])
+                text = render_aoying_daily(data)
+            finally:
+                store.close()
+        self.assertIn("Action queue", text)
+        self.assertIn("Regime / liquidity", text)
+        self.assertIn("Crowded / forced flow", text)
+        self.assertIn("no ticket candidate", text)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

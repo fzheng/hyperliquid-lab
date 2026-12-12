@@ -46,6 +46,7 @@ python -m event_radar transmission NVDA --direction 1
 python -m event_radar regime
 python -m event_radar crowded --limit 15
 python -m event_radar draft-ticket <event_id> --preview
+python -m event_radar aoying-daily --out data/reports/aoying-daily.md
 
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
