@@ -40,6 +40,9 @@ python -m event_radar hyperliquid-universe
 # 看高分事件
 python -m event_radar list --min-score 45 --limit 20
 
+# 期权/做空定位：Nasdaq 期权链 + short interest + FINRA 每日 short volume
+python -m event_radar positioning MU,AVGO --emit-event
+
 # 股票/crypto 分钟级价格：默认 crypto 走 Hyperliquid，股票走 Yahoo；
 # 本地 .env 配了 Alpaca/Polygon key 时自动优先用对应数据商
 python -m event_radar prices MU --days 5
@@ -161,6 +164,7 @@ python -m event_radar daily-report --tz America/New_York
 - X/news webhook：本地 token 保护的 HTTP 接收器、批量 payload、JSONL 导入、作者可信度先验和关键词 surprise/direction 先验
 - 宏观日历：Nasdaq 美国经济日历按 importance 过滤 CPI/PPI/PCE/NFP/FOMC/零售/ISM/JOLTS/初请/EIA 等，保留 consensus/previous；Fed 官方 FOMC 日历解析决议日和 SEP 会议。Nasdaq 经济日历同样是非官方网站 JSON，时间按 ET 展示，交易前回一手源核对
 - 交易所公告：Binance 上币/下币 catalog、OKX 上币/下币公告、Hyperliquid universe 快照 diff。Binance catalog 列表不返回发布时间，系统用 article code URL 去重并保留首次观测时间；Coinbase blog RSS 当前被 Cloudflare 403，未默认接入
+- 期权/做空定位：Nasdaq 期权链快照（volume、OI、P/C、premium proxy、volume/OI 异常、与上一快照 diff）、Nasdaq short interest（双周 settlement、days to cover）、FINRA Reg SHO 每日 short volume。期权链不能识别买方/卖方、开仓/平仓或对冲意图；short volume 含做市/对冲，不等于 short interest 或方向性做空
 - 手动事件与 JSONL 导入
 
 BLS 官方 RSS 已写进默认源但默认禁用：2026-12-12 在当前网络实测返回 HTTP 403；你的网络能读时可在自定义源文件里启用。

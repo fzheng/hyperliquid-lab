@@ -96,6 +96,16 @@ class EventStore:
             CREATE INDEX IF NOT EXISTS idx_alerts_cluster ON alerts(cluster_key, sent_at DESC);
             CREATE INDEX IF NOT EXISTS idx_alerts_event ON alerts(event_id, sent_at DESC);
 
+            CREATE TABLE IF NOT EXISTS positioning_snapshots (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_positioning_symbol
+                ON positioning_snapshots(symbol, kind, observed_at DESC);
+
             CREATE TABLE IF NOT EXISTS journal (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id TEXT,
@@ -217,6 +227,39 @@ class EventStore:
             ORDER BY sent_at DESC LIMIT ?
             """,
             (start_iso, end_iso, limit),
+        ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def save_positioning_snapshot(self, snapshot: dict) -> None:
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO positioning_snapshots
+            (id, symbol, kind, observed_at, payload) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                snapshot["id"],
+                snapshot["symbol"],
+                snapshot["kind"],
+                snapshot["observed_at"],
+                json.dumps(snapshot, ensure_ascii=False),
+            ),
+        )
+        self.conn.commit()
+
+    def latest_positioning_snapshot(self, symbol: str, kind: str) -> dict | None:
+        row = self.conn.execute(
+            """
+            SELECT payload FROM positioning_snapshots
+            WHERE symbol = ? AND kind = ? ORDER BY observed_at DESC LIMIT 1
+            """,
+            (symbol.upper(), kind),
+        ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_positioning_snapshots(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT payload FROM positioning_snapshots ORDER BY observed_at DESC LIMIT ?",
+            (limit,),
         ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 

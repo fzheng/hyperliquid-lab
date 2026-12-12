@@ -22,4 +22,5 @@ __all__ = [
     "prices",
     "alerts",
     "daily",
+    "positioning",
 ]

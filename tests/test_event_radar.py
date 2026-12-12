@@ -13,6 +13,11 @@ from event_radar.macro import parse_fomc_calendar, parse_nasdaq_economic
 from event_radar.models import Event, Ticket, iso, utcnow
 from event_radar.newsflow import event_from_payload, is_near_duplicate
 from event_radar.outcomes import build_outcome, review_outcomes
+from event_radar.positioning import (
+    parse_finra_short_volume,
+    parse_nasdaq_option_chain,
+    parse_nasdaq_short_interest,
+)
 from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
 from event_radar.scoring import score_event
@@ -448,6 +453,70 @@ class EventRadarTests(unittest.TestCase):
             self.assertIn("Event Radar Daily Report", report)
             self.assertIn("Alerts sent: 1", report)
             store.close()
+
+    def test_positioning_parsers(self):
+        options = parse_nasdaq_option_chain(
+            {
+                "data": {
+                    "lastTrade": "LAST TRADE: $100",
+                    "table": {
+                        "rows": [
+                            {"expirygroup": "December 18, 2026"},
+                            {
+                                "strike": "100.00",
+                                "c_Bid": "2.00",
+                                "c_Ask": "2.20",
+                                "c_Last": "2.10",
+                                "c_Volume": "1000",
+                                "c_Openinterest": "100",
+                                "p_Bid": "1.00",
+                                "p_Ask": "1.20",
+                                "p_Last": "1.10",
+                                "p_Volume": "500",
+                                "p_Openinterest": "1000",
+                            },
+                        ]
+                    },
+                }
+            },
+            "MU",
+        )
+        self.assertEqual(options["summary"]["put_call_volume_ratio"], 0.5)
+        self.assertEqual(options["summary"]["unusual_volume_oi"][0]["side"], "call")
+
+        short = parse_nasdaq_short_interest(
+            {
+                "data": {
+                    "shortInterestTable": {
+                        "rows": [
+                            {
+                                "settlementDate": "11/30/2026",
+                                "interest": "24,000,000",
+                                "avgDailyShareVolume": "12,000,000",
+                                "daysToCover": 1,
+                            },
+                            {
+                                "settlementDate": "11/13/2026",
+                                "interest": "20,000,000",
+                                "avgDailyShareVolume": "10,000,000",
+                                "daysToCover": 1,
+                            },
+                        ]
+                    }
+                }
+            },
+            "MU",
+        )
+        self.assertEqual(short["summary"]["days_to_cover_computed"], 2.0)
+        self.assertEqual(short["summary"]["change_pct"], 20.0)
+
+        finra = parse_finra_short_volume(
+            "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market\n"
+            "20261211|MU|600|0|1000|Q\n",
+            "MU",
+            date(2026, 12, 11),
+        )
+        self.assertEqual(finra["summary"]["short_volume_ratio"], 0.6)
 
     def test_position_size_caps_notional(self):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)

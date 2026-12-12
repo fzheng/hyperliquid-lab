@@ -29,6 +29,14 @@ from .outcomes import (
     render_outcome,
     render_review,
 )
+from .positioning import (
+    diff_options_snapshots,
+    fetch_finra_short_volume,
+    fetch_options_snapshot,
+    fetch_short_interest,
+    positioning_event,
+    render_positioning,
+)
 from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
@@ -357,6 +365,55 @@ def cmd_calendar(args) -> int:
                 f"{event.event_date} {event.timing:13} {event.symbol:12} "
                 f"{event.title} | {detail} | {event.source}"
             )
+    finally:
+        store.close()
+    return 0
+
+
+def _run_positioning(store, symbols, max_expiries=6, emit_event=False, finra_date=None):
+    snapshots = []
+    for symbol in symbols:
+        symbol = symbol.upper()
+        fetchers = [
+            ("options", lambda: fetch_options_snapshot(symbol, max_expiries=max_expiries)),
+            ("short_interest", lambda: fetch_short_interest(symbol)),
+            ("finra_short_volume", lambda: fetch_finra_short_volume(symbol, finra_date)),
+        ]
+        for kind, fetcher in fetchers:
+            try:
+                previous = store.latest_positioning_snapshot(symbol, kind)
+                snapshot = fetcher()
+                changes = (
+                    diff_options_snapshots(snapshot, previous) if kind == "options" else []
+                )
+                snapshot["changes_vs_previous"] = changes
+                store.save_positioning_snapshot(snapshot)
+                snapshots.append(snapshot)
+                print(render_positioning(snapshot, changes))
+                print()
+                if emit_event:
+                    event = positioning_event(snapshot, changes)
+                    if event:
+                        inserted, score = store.upsert_event(event)
+                        print("positioning event inserted" if inserted else "positioning event duplicate")
+                        _print_event(event, score)
+            except Exception as exc:
+                print(f"{symbol} {kind} error: {exc}")
+    return snapshots
+
+
+def cmd_positioning(args) -> int:
+    symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    finra_date = date.fromisoformat(args.finra_date) if args.finra_date else None
+    store = _store(args)
+    try:
+        _run_positioning(
+            store,
+            symbols,
+            max_expiries=args.max_expiries,
+            emit_event=args.emit_event,
+            finra_date=finra_date,
+        )
     finally:
         store.close()
     return 0
@@ -810,6 +867,13 @@ def cmd_watch(args) -> int:
                             store.upsert_event(event)
                     except Exception as exc:
                         print(f"exchange announcements error: {exc}")
+                if args.positioning:
+                    symbols = [
+                        item.strip().upper()
+                        for item in args.positioning.split(",")
+                        if item.strip()
+                    ]
+                    _run_positioning(store, symbols, emit_event=True)
                 sent = 0
                 suppressed = 0
                 for event, score in store.list_events(args.min_score, 100):
@@ -960,6 +1024,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=100)
     p.set_defaults(func=cmd_calendar)
 
+    p = sub.add_parser(
+        "positioning", help="snapshot options chain, short interest, and FINRA short volume"
+    )
+    p.add_argument("symbols", help="comma-separated symbols, e.g. MU,AVGO")
+    p.add_argument("--max-expiries", type=int, default=6)
+    p.add_argument("--finra-date", default="", help="YYYY-MM-DD; default latest available")
+    p.add_argument("--emit-event", action="store_true", help="emit unusual positioning events")
+    p.set_defaults(func=cmd_positioning)
+
     p = sub.add_parser("prices", help="fetch and cache 1-minute price bars")
     p.add_argument("symbol")
     p.add_argument("--days", type=float, default=5.0)
@@ -1108,6 +1181,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--alert-webhook-url",
         default="",
         help="POST alerts JSON here; or set EVENT_RADAR_ALERT_WEBHOOK_URL in .env",
+    )
+    p.add_argument(
+        "--positioning",
+        default="",
+        help="comma-separated symbols for options/short snapshots each cycle, e.g. MU,AVGO",
     )
     p.add_argument("--daily-report", action="store_true", help="refresh today's daily report each cycle")
     p.add_argument("--verbose", action="store_true", help="print suppressed alert reasons")

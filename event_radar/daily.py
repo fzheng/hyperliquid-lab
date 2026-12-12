@@ -109,6 +109,37 @@ def render_daily_report(
         )
     lines.append("")
 
+    positioning = store.list_positioning_snapshots(limit=100)
+    latest_positioning: dict[tuple[str, str], dict] = {}
+    for snapshot in positioning:
+        latest_positioning.setdefault((snapshot["symbol"], snapshot["kind"]), snapshot)
+    lines.extend(["## Latest positioning snapshots", ""])
+    if not latest_positioning:
+        lines.append("No positioning snapshots stored.")
+    for (symbol, kind), snapshot in sorted(latest_positioning.items()):
+        summary = snapshot.get("summary") or {}
+        if kind == "options":
+            detail = (
+                f"P/C volume {summary.get('put_call_volume_ratio')} · "
+                f"P/C OI {summary.get('put_call_oi_ratio')} · "
+                f"call premium proxy ${summary.get('call_premium_proxy', 0):,.0f} · "
+                f"put premium proxy ${summary.get('put_premium_proxy', 0):,.0f}"
+            )
+        elif kind == "short_interest":
+            latest = summary.get("latest") or {}
+            detail = (
+                f"{latest.get('settlement_date')} short interest "
+                f"{latest.get('short_interest')} · days to cover "
+                f"{summary.get('days_to_cover_computed')} · change {summary.get('change_pct')}%"
+            )
+        else:
+            detail = (
+                f"{snapshot.get('trade_date')} short-volume ratio "
+                f"{summary.get('short_volume_ratio')}"
+            )
+        lines.append(f"- **{symbol}** {kind} · {snapshot['observed_at']} · {detail}")
+    lines.append("")
+
     lines.extend(["## Open tickets", ""])
     if not open_tickets:
         lines.append("No open or draft tickets.")
