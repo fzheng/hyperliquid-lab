@@ -33,6 +33,10 @@ python main.py --mode paper --coin BTC --strategy mm
 python backtest.py --file data/BTC_1h.csv --strategy ma
 ```
 
+## 设计文档
+
+项目起因、PM 目的、系统设计、已完成项与未完成项见 [`DESIGN.md`](DESIGN.md)。
+
 ## 事件雷达 + 交易票据
 
 `event_radar/` 是熬鹰系统的研究层，设计原则见 `AOYING_SYSTEM.md`；默认 universe 是事件传导节点，不是邮箱 setup 名单。它是凸性卫星账户的研究层：按发布时间保存 Fed/EIA 官方 RSS、CNBC/MarketWatch/CoinDesk 新闻 RSS、SEC EDGAR 8-K/10-Q/10-K、Nasdaq 财报日历、Hyperliquid 公开 funding/OI、X/news webhook 和手动事件，做可解释评分与二阶传导映射，再生成必须人工批准的交易票据。它没有下单代码，`approve` 只表示票据通过纪律检查。
