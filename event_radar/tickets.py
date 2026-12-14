@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from .entities import transmission_paths
 from .models import Event, Score, Ticket, iso, parse_dt, utcnow
+from .risk_budget import load_risk_budget
 
 
 def size_position(
@@ -11,11 +12,13 @@ def size_position(
     risk_pct: float,
     entry: float,
     stop: float,
-    max_notional_pct: float = 20.0,
+    max_notional_pct: float | None = None,
 ) -> dict[str, float]:
     """Size from invalidation distance; leverage is an output, never a target."""
     if equity <= 0 or entry <= 0 or stop <= 0 or entry == stop:
         return {}
+    if max_notional_pct is None:
+        max_notional_pct = float(load_risk_budget()["max_notional_pct"])
     risk_dollars = equity * risk_pct / 100.0
     per_unit_risk = abs(entry - stop)
     quantity = risk_dollars / per_unit_risk
@@ -45,7 +48,10 @@ def reward_risk(ticket: Ticket) -> float | None:
     return reward / risk if risk > 0 else None
 
 
-def validate_ticket(ticket: Ticket, min_reward_risk: float = 1.5) -> list[str]:
+def validate_ticket(ticket: Ticket, min_reward_risk: float | None = None) -> list[str]:
+    budget = load_risk_budget()
+    if min_reward_risk is None:
+        min_reward_risk = float(budget["min_reward_risk"])
     errors: list[str] = []
     if ticket.side == "watch":
         errors.append("side is watch; resolve direction before approval")
@@ -58,8 +64,9 @@ def validate_ticket(ticket: Ticket, min_reward_risk: float = 1.5) -> list[str]:
     rr = reward_risk(ticket)
     if rr is not None and rr < min_reward_risk:
         errors.append(f"reward/risk {rr:.2f}R is below {min_reward_risk:.2f}R minimum")
-    if ticket.max_risk_pct <= 0 or ticket.max_risk_pct > 1.0:
-        errors.append("max_risk_pct must be >0 and <=1.0 for the convex satellite")
+    max_ticket = float(budget["max_ticket_risk_pct"])
+    if ticket.max_risk_pct <= 0 or ticket.max_risk_pct > max_ticket:
+        errors.append(f"max_risk_pct must be >0 and <={max_ticket:g} for the convex satellite")
     if ticket.expires_at and parse_dt(ticket.expires_at) <= utcnow():
         errors.append("ticket has expired")
     if not ticket.thesis.strip() or not ticket.forced_flow.strip():
@@ -76,10 +83,12 @@ def create_ticket(
     invalidation: float | None = None,
     target: float | None = None,
     equity: float | None = None,
-    risk_pct: float = 0.25,
-    max_notional_pct: float = 20.0,
+    risk_pct: float | None = None,
+    max_notional_pct: float | None = None,
     time_stop_hours: float = 48.0,
 ) -> Ticket:
+    if risk_pct is None:
+        risk_pct = float(load_risk_budget()["base_ticket_risk_pct"])
     paths = transmission_paths(event.entities)
     chosen = None
     if symbol:

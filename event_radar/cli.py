@@ -59,6 +59,7 @@ from .positioning import (
 )
 from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .regime import classify_regime, fetch_equity_moves, render_regime
+from .risk_budget import load_risk_budget, render_risk_budget
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
@@ -261,6 +262,11 @@ def cmd_validation_report(args) -> int:
         print(text)
     finally:
         store.close()
+    return 0
+
+
+def cmd_risk_budget(args) -> int:
+    print(render_risk_budget(load_risk_budget(), equity=args.equity), end="")
     return 0
 
 
@@ -1328,6 +1334,8 @@ def cmd_preflight(args) -> int:
         calendar_soon=calendar_soon,
         equity=args.equity,
         daily_loss_pct=args.daily_loss_pct,
+        weekly_loss_pct=args.weekly_loss_pct,
+        consecutive_losses=args.consecutive_losses,
         max_daily_loss_pct=args.max_daily_loss_pct,
         max_cluster_risk_pct=args.max_cluster_risk_pct,
     )
@@ -1780,6 +1788,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="data/validation_report.md")
     p.set_defaults(func=cmd_validation_report)
 
+    p = sub.add_parser("risk-budget", help="show Aoying risk budget")
+    p.add_argument("--equity", type=float)
+    p.set_defaults(func=cmd_risk_budget)
+
     p = sub.add_parser("universe", help="show Aoying-system default universe")
     p.set_defaults(func=cmd_universe)
 
@@ -2031,7 +2043,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--symbol", default="")
     p.add_argument("--side", choices=["long", "short"], default="")
     p.add_argument("--equity", type=float)
-    p.add_argument("--risk-pct", type=float, default=0.25)
+    p.add_argument("--risk-pct", type=float, default=None, help="default: risk_budget.json base ticket risk")
     p.add_argument("--time-stop-hours", type=float, default=48.0)
     p.add_argument("--force", action="store_true", help="draft even if Aoying bucket is ignore")
     p.add_argument("--preview", action="store_true", help="do not save the draft")
@@ -2047,8 +2059,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--invalidation", type=float)
     p.add_argument("--target", type=float)
     p.add_argument("--equity", type=float)
-    p.add_argument("--risk-pct", type=float, default=0.25)
-    p.add_argument("--max-notional-pct", type=float, default=20.0)
+    p.add_argument("--risk-pct", type=float, default=None, help="default: risk_budget.json base ticket risk")
+    p.add_argument("--max-notional-pct", type=float, default=None, help="default: risk_budget.json max notional")
     p.add_argument("--time-stop-hours", type=float, default=48.0)
     p.set_defaults(func=cmd_ticket)
 
@@ -2062,8 +2074,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--price", type=float, default=0.0)
     p.add_argument("--equity", type=float)
     p.add_argument("--daily-loss-pct", type=float, default=0.0)
-    p.add_argument("--max-daily-loss-pct", type=float, default=1.0)
-    p.add_argument("--max-cluster-risk-pct", type=float, default=0.5)
+    p.add_argument("--weekly-loss-pct", type=float, default=0.0)
+    p.add_argument("--consecutive-losses", type=int, default=0)
+    p.add_argument("--max-daily-loss-pct", type=float, default=None, help="default: risk_budget.json daily loss stop")
+    p.add_argument("--max-cluster-risk-pct", type=float, default=None, help="default: risk_budget.json cluster cap")
     p.add_argument("--no-market", action="store_true")
     p.add_argument("--no-equities", action="store_true")
     p.add_argument("--refresh-derivatives", action="store_true")

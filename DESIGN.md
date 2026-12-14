@@ -801,3 +801,6 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - `X_SOURCE.md`：X 关注源三条路线与 OAuth 配置
 - `scripts/run_aoying.sh`：本地一键运行
 - `tests/test_event_radar.py`：事件雷达单元测试
+
+
+风险预算 v1 已写入 `risk_budget.json`：base ticket 0.25%、单票上限 0.50%、cluster 0.50%、总 open risk 1.00%、日亏停 1.00%、周亏停 2.00%、satellite drawdown 停/复盘 5.00%、单票 notional 上限 20%、最低 RR 1.5R、偏好 RR 2.0R、连亏 4 笔暂停。查看：`.venv/bin/python -m event_radar risk-budget --equity 100000`。本地覆盖可放 `data/risk_budget.json` 或用 `AOYING_RISK_BUDGET` 指定路径。

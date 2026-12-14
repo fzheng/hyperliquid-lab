@@ -4,6 +4,7 @@ import statistics
 from typing import Any
 
 from .models import Event, Score, Ticket
+from .risk_budget import load_risk_budget
 from .tickets import create_ticket, validate_ticket
 
 
@@ -65,10 +66,12 @@ def draft_ticket(
     crowded: dict | None = None,
     regime: dict | None = None,
     equity: float | None = None,
-    risk_pct: float = 0.25,
+    risk_pct: float | None = None,
     time_stop_hours: float = 48.0,
 ) -> tuple[Ticket, dict[str, Any]]:
     levels = propose_levels(bars, side)
+    if risk_pct is None:
+        risk_pct = float(load_risk_budget()["base_ticket_risk_pct"])
     size_multiplier = float((regime or {}).get("size_multiplier", 1.0))
     effective_risk_pct = round(risk_pct * size_multiplier, 4)
     ticket = create_ticket(

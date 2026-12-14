@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "base_ticket_risk_pct": 0.25,
+  "max_ticket_risk_pct": 0.5,
+  "max_cluster_risk_pct": 0.5,
+  "max_open_risk_pct": 1.0,
+  "max_daily_loss_pct": 1.0,
+  "max_weekly_loss_pct": 2.0,
+  "max_satellite_drawdown_pct": 5.0,
+  "max_notional_pct": 20.0,
+  "min_reward_risk": 1.5,
+  "preferred_reward_risk": 2.0,
+  "max_consecutive_losses": 4,
+  "notes": "Percentages are percent of trading equity, not fractions. Regime size multiplier scales base ticket risk. Hitting daily/weekly/satellite limits means stop new event risk and review; it never authorizes averaging down."
+}

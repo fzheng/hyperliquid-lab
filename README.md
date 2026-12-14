@@ -213,3 +213,6 @@ Railway 只是换了台一直开着的电脑，不改变任何合规属性；pap
 X 关注源：见 `X_SOURCE.md`；命令 `.venv/bin/python -m event_radar x-status`、`.venv/bin/python -m event_radar x-fetch --mode watchlist`。
 
 Derivatives 已接入 Aoying 日报 Liquidation/basis section 和 preflight cascade check；`preflight <ticket_id> --refresh-derivatives` 可刷新 crypto 票据的 liquidation/basis。
+
+
+风险预算 v1 已写入 `risk_budget.json`：base ticket 0.25%、单票上限 0.50%、cluster 0.50%、总 open risk 1.00%、日亏停 1.00%、周亏停 2.00%、satellite drawdown 停/复盘 5.00%、单票 notional 上限 20%、最低 RR 1.5R、偏好 RR 2.0R、连亏 4 笔暂停。查看：`.venv/bin/python -m event_radar risk-budget --equity 100000`。本地覆盖可放 `data/risk_budget.json` 或用 `AOYING_RISK_BUDGET` 指定路径。

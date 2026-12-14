@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from .models import Ticket, parse_dt, utcnow
+from .risk_budget import load_risk_budget
 from .tickets import reward_risk, size_position, validate_ticket
 
 
@@ -22,9 +23,16 @@ def preflight_ticket(
     calendar_soon: list[str] | None = None,
     equity: float | None = None,
     daily_loss_pct: float = 0.0,
-    max_daily_loss_pct: float = 1.0,
-    max_cluster_risk_pct: float = 0.5,
+    weekly_loss_pct: float = 0.0,
+    consecutive_losses: int = 0,
+    max_daily_loss_pct: float | None = None,
+    max_cluster_risk_pct: float | None = None,
 ) -> dict[str, Any]:
+    budget = load_risk_budget()
+    if max_daily_loss_pct is None:
+        max_daily_loss_pct = float(budget["max_daily_loss_pct"])
+    if max_cluster_risk_pct is None:
+        max_cluster_risk_pct = float(budget["max_cluster_risk_pct"])
     checks: list[dict[str, str]] = []
 
     errors = validate_ticket(ticket)
@@ -49,9 +57,9 @@ def preflight_ticket(
     rr = reward_risk(ticket)
     if rr is None:
         checks.append(_check("reward/risk", "block", "not calculable"))
-    elif rr < 1.5:
-        checks.append(_check("reward/risk", "block", f"{rr:.2f}R below 1.50R"))
-    elif rr < 2.0:
+    elif rr < float(budget["min_reward_risk"]):
+        checks.append(_check("reward/risk", "block", f"{rr:.2f}R below {float(budget['min_reward_risk']):.2f}R"))
+    elif rr < float(budget["preferred_reward_risk"]):
         checks.append(_check("reward/risk", "warn", f"{rr:.2f}R acceptable but thin"))
     else:
         checks.append(_check("reward/risk", "pass", f"{rr:.2f}R"))
@@ -194,6 +202,36 @@ def preflight_ticket(
         checks.append(_check("daily loss", "warn", f"daily loss {daily_loss_pct:.2f}%"))
     else:
         checks.append(_check("daily loss", "pass", f"daily loss {daily_loss_pct:.2f}%"))
+
+    open_risk = sum(
+        other.max_risk_pct
+        for other in open_tickets or []
+        if other.id != ticket.id and other.status in {"approved", "open", "watch"}
+    )
+    total_open = open_risk + ticket.max_risk_pct
+    max_open = float(budget["max_open_risk_pct"])
+    if total_open > max_open:
+        checks.append(_check("open risk", "block", f"total open risk {total_open:.2f}% > {max_open:.2f}%"))
+    elif open_risk > 0:
+        checks.append(_check("open risk", "warn", f"existing open risk {open_risk:.2f}%"))
+    else:
+        checks.append(_check("open risk", "pass", "no other open ticket risk"))
+
+    max_weekly = float(budget["max_weekly_loss_pct"])
+    if weekly_loss_pct >= max_weekly:
+        checks.append(_check("weekly loss", "block", f"weekly loss {weekly_loss_pct:.2f}% >= {max_weekly:.2f}%"))
+    elif weekly_loss_pct >= max_weekly * 0.5:
+        checks.append(_check("weekly loss", "warn", f"weekly loss {weekly_loss_pct:.2f}%"))
+    else:
+        checks.append(_check("weekly loss", "pass", f"weekly loss {weekly_loss_pct:.2f}%"))
+
+    max_streak = int(budget["max_consecutive_losses"])
+    if consecutive_losses >= max_streak:
+        checks.append(_check("loss streak", "block", f"{consecutive_losses} consecutive losses; pause and review"))
+    elif consecutive_losses >= max_streak - 1:
+        checks.append(_check("loss streak", "warn", f"{consecutive_losses} consecutive losses"))
+    else:
+        checks.append(_check("loss streak", "pass", f"{consecutive_losses} consecutive losses"))
 
     if calendar_soon:
         checks.append(

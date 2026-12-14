@@ -32,6 +32,7 @@ from event_radar.positioning import (
     parse_nasdaq_short_interest,
 )
 from event_radar.preflight import preflight_ticket
+from event_radar.risk_budget import load_risk_budget, validate_risk_budget
 from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
 from event_radar.regime import classify_regime
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
@@ -956,6 +957,14 @@ class EventRadarTests(unittest.TestCase):
         sizing = size_position(100000, 1.0, 100, 99.9, max_notional_pct=20)
         self.assertEqual(sizing["notional"], 20000.0)
         self.assertEqual(sizing["capped_by_notional"], 1.0)
+
+    def test_risk_budget_defaults_and_validation(self):
+        budget = load_risk_budget()
+        self.assertEqual(budget["base_ticket_risk_pct"], 0.25)
+        self.assertEqual(budget["max_ticket_risk_pct"], 0.5)
+        self.assertEqual(validate_risk_budget(budget), [])
+        bad = dict(budget, base_ticket_risk_pct=2.0)
+        self.assertTrue(validate_risk_budget(bad))
 
 
 if __name__ == "__main__":
