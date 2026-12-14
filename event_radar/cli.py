@@ -60,6 +60,7 @@ from .positioning import (
 from .prices import CRYPTO_SYMBOLS, cache_bars_csv, fetch_equity_bars
 from .regime import classify_regime, fetch_equity_moves, render_regime
 from .risk_budget import load_risk_budget, render_risk_budget
+from .samples import build_samples, export_csv, export_jsonl, render_samples
 from .reactions import compute_reaction, fetch_hyperliquid_bars, load_bars_csv, render_reaction
 from .sec import DEFAULT_WATCHLIST, SecConfigurationError, fetch_sec_events
 from .store import EventStore
@@ -1441,6 +1442,36 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_samples(args) -> int:
+    store = _store(args)
+    try:
+        tickets = store.list_tickets(limit=args.limit)
+        outcomes = store.list_outcomes(limit=2000)
+        events = {}
+        for ticket in tickets:
+            found = store.get_event(ticket.event_id)
+            if found:
+                events[ticket.event_id] = found[0]
+        samples = build_samples(tickets, outcomes, events)
+    finally:
+        store.close()
+    if args.pending_only:
+        samples = [s for s in samples if s["pending_reason"]]
+    if args.export_jsonl:
+        out = Path(args.export_jsonl); out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(export_jsonl(samples), encoding="utf-8"); print(f"Wrote {out} ({len(samples)} samples)")
+    if args.export_csv:
+        out = Path(args.export_csv); out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(export_csv(samples), encoding="utf-8"); print(f"Wrote {out} ({len(samples)} samples)")
+    report = render_samples(samples)
+    if args.out:
+        out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(report, encoding="utf-8"); print(f"Wrote {out}")
+    else:
+        print(report)
+    return 0
+
+
 def cmd_journal(args) -> int:
     store = _store(args)
     try:
@@ -2121,6 +2152,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=500)
     p.add_argument("--out")
     p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("samples", help="sample library: pending queue, completeness, export")
+    p.add_argument("--limit", type=int, default=500)
+    p.add_argument("--pending-only", action="store_true")
+    p.add_argument("--out")
+    p.add_argument("--export-jsonl")
+    p.add_argument("--export-csv")
+    p.set_defaults(func=cmd_samples)
 
     p = sub.add_parser("journal", help="show ticket journal")
     p.add_argument("--limit", type=int, default=30)

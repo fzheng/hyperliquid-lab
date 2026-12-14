@@ -33,6 +33,8 @@ from event_radar.positioning import (
 )
 from event_radar.preflight import preflight_ticket
 from event_radar.risk_budget import load_risk_budget, validate_risk_budget
+from event_radar.samples import build_samples, export_csv, export_jsonl, summarize_samples
+from event_radar.outcomes import build_outcome
 from event_radar.prices import parse_alpaca_bars, parse_polygon_bars, parse_yahoo_chart
 from event_radar.regime import classify_regime
 from event_radar.reactions import PriceBar, compute_reaction, estimate_priced_in
@@ -965,6 +967,33 @@ class EventRadarTests(unittest.TestCase):
         self.assertEqual(validate_risk_budget(budget), [])
         bad = dict(budget, base_ticket_risk_pct=2.0)
         self.assertTrue(validate_risk_budget(bad))
+
+
+    def test_sample_library_process_pending_and_closed(self):
+        base = dict(event_id="e1", symbol="NVDA", side="long", thesis="t", forced_flow="f",
+                    trigger=100.0, invalidation=97.0, target=106.0,
+                    evidence=["x"], unknowns=["y"])
+        process_ticket = Ticket(**base)
+        pending_ticket = Ticket(**{**base, "symbol": "COIN", "expires_at": "2020-01-01T00:00:00Z"})
+        closed_ticket = Ticket(**{**base, "symbol": "BTC"})
+        outcomes = [
+            build_outcome(process_ticket, "not_triggered", reason="pass line", lesson="discipline"),
+            build_outcome(closed_ticket, "closed", entry_time="2026-01-01T00:00:00Z",
+                          entry_price=100.0, exit_time="2026-01-02T00:00:00Z", exit_price=106.0,
+                          quantity=10, fees=5.0, exit_reason="target", lesson="held",
+                          mfe_r=2.2, mae_r=-0.3),
+        ]
+        samples = build_samples([process_ticket, pending_ticket, closed_ticket], outcomes)
+        summary = summarize_samples(samples)
+        self.assertEqual(summary["kind_counts"], {"process": 1, "pending": 1, "trade": 1})
+        self.assertEqual(summary["eligible_closed"], 1)
+        self.assertEqual(summary["pending"][0]["pending_reason"], "expired_without_outcome")
+        closed = [s for s in samples if s["kind"] == "trade"][0]
+        self.assertTrue(closed["eligible_for_validation"])
+        self.assertTrue(closed["costs_recorded"])
+        self.assertEqual(closed["missing_fields"], [])
+        self.assertIn("NVDA", export_jsonl(samples))
+        self.assertIn("sample_id", export_csv(samples))
 
 
 if __name__ == "__main__":

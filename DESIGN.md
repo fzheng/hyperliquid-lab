@@ -804,3 +804,19 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 
 
 风险预算 v1 已写入 `risk_budget.json`：base ticket 0.25%、单票上限 0.50%、cluster 0.50%、总 open risk 1.00%、日亏停 1.00%、周亏停 2.00%、satellite drawdown 停/复盘 5.00%、单票 notional 上限 20%、最低 RR 1.5R、偏好 RR 2.0R、连亏 4 笔暂停。查看：`.venv/bin/python -m event_radar risk-budget --equity 100000`。本地覆盖可放 `data/risk_budget.json` 或用 `AOYING_RISK_BUDGET` 指定路径。
+
+## Sample library / outcome 样本积累
+
+`samples` 把每张票据 join 成一条可审计样本（事件 + 预登记 levels + 最新 outcome revision）：
+
+```bash
+.venv/bin/python -m event_radar samples --out data/sample_library.md \
+  --export-jsonl data/samples.jsonl --export-csv data/samples.csv
+.venv/bin/python -m event_radar samples --pending-only
+```
+
+- Pending queue：过期未回填 / 等 outcome / 等平仓的票据，并给出回填命令模板。
+- Completeness：按样本状态应有字段打分，缺什么列什么，不猜、不补造。
+- Process 样本（skipped/not_triggered/expired）只测纪律，永不进 R 序列；只有 closed 且有 realized R 的样本 validation-eligible，进度按 30 笔 closed 显示。
+- Fees 未记录时不能声称 costs_included；导出 JSONL/CSV 供离线分析，数据库仍是唯一事实源。
+

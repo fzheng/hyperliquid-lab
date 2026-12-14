@@ -7,6 +7,7 @@ from .aoying import rank_aoying_events
 from .attention import build_attention
 from .crowded import analyze_crypto, analyze_equity, rank_crowded
 from .regime import classify_regime
+from .samples import build_samples, summarize_samples
 from .transmission import discover_second_order
 from .universe import EQUITY_EVENT_NODES
 
@@ -77,7 +78,16 @@ def build_aoying_daily(
         for ticket in store.list_tickets(limit=200)
         if ticket.status in {"draft_research", "approved", "watch", "open"}
     ]
+    all_tickets = store.list_tickets(limit=500)
+    sample_summary = summarize_samples(
+        build_samples(all_tickets, store.list_outcomes(limit=2000))
+    )
     action_queue = []
+    for sample in sample_summary["pending"]:
+        action_queue.append(
+            f"backfill outcome for {sample['symbol']} ticket `{sample['sample_id'][:10]}` "
+            f"({sample['pending_reason']}); run `samples --pending-only`"
+        )
     for row in aoying:
         if row["bucket"] == "ticket_candidate":
             action_queue.append(
@@ -108,6 +118,7 @@ def build_aoying_daily(
         "transmission": transmission_candidates[:limit],
         "calendar": calendar[:30],
         "tickets": tickets[:limit],
+        "sample_summary": sample_summary,
         "action_queue": action_queue,
     }
 
@@ -216,5 +227,14 @@ def render_aoying_daily(data: dict[str, Any]) -> str:
             f"- `{ticket.id[:10]}` {ticket.symbol} {ticket.side} · {ticket.status} · "
             f"trigger {ticket.trigger} · invalidation {ticket.invalidation} · target {ticket.target}"
         )
+    summary = data.get("sample_summary") or {}
+    lines.extend(["## Sample library", ""])
+    lines.append(
+        f"- samples {summary.get('total_samples', 0)} · kinds {summary.get('kind_counts') or {}} "
+        f"· closed eligible {summary.get('closed_progress', '0/30')} "
+        f"· pending {len(summary.get('pending') or [])} "
+        f"· avg completeness {summary.get('avg_completeness')}"
+    )
+    lines.append("- process samples measure discipline only; only closed R enters validation")
     lines.append("")
     return "\n".join(lines)
