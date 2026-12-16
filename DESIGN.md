@@ -1,6 +1,8 @@
 # DESIGN.md — 熬鹰交易系统 / Hyperliquid Lab 设计文档
 
-> 状态：截至 2026-12-12，GitHub `main` 最新提交 `39f6dc5`，30 个事件雷达单元测试通过。
+> 最后更新：2026-12-15（watchlist v1 + 每日自动跑推送后）。已完成/未完成以第 5/6 节为准。
+
+> 状态：截至 2026-12-15，GitHub `main` 最新提交 `98b3d94`，33 个事件雷达单元测试通过。
 > 仓库：`fzheng/hyperliquid-lab`
 > 本地运行：`./scripts/run_aoying.sh full --open`
 
@@ -614,6 +616,8 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - [x] Liquidation/basis：Hyperliquid basis + OKX liquidation/basis/funding/OI
 - [x] Derivatives 接入日报与 preflight
 - [x] 本地一键运行脚本 `scripts/run_aoying.sh`
+- [x] 每日自动跑 `scripts/daily_aoying.sh` + launchd 模板（工作日 08:00/17:30）+ `AUTOMATION.md`；单实例锁、日志轮转、X 抓取仅在 token 配置时运行
+- [x] `AGENTS.md`：其他 agent 的 how-to-run 与硬边界
 
 ### 5.6 票据、复盘与验证
 
@@ -623,6 +627,9 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - [x] Outcome review aggregates
 - [x] Strategy validation registry：pre-registration、trial count、Bonferroni、bootstrap、walk-forward、parameter perturbation、promotion gates
 - [x] 第一个试验 `event-ticket/pullback-reclaim-v1` 已在云端主库登记
+- [x] 风险预算 v1 定版并写入系统（2026-12-14 PM 批准原样）：base 0.25%、单票/cluster 0.50%、open/日亏 1.00%、周亏 2.00%、satellite 5.00%、notional 20%、最低 1.5R、连亏 4 笔暂停；ticket/draft/preflight 全部读 `risk_budget.json`
+- [x] Sample library / outcome 样本积累：pending queue、completeness、process 与 closed 分离、30-closed 进度、JSONL/CSV 导出；日报 action queue 带 pending 回填提醒
+- [x] 第一张真实票据 outcome 回填（process 样本，pass rule worked）；closed eligible 0/30，如实显示
 
 ### 5.7 X 关注源
 
@@ -634,14 +641,15 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - [x] OAuth PKCE login：localhost callback、state 校验、code 立即换 token
 - [x] Refresh flow：rotating refresh token 立即保存，home fetch 自动 refresh
 - [x] Token 本地 chmod 600 存储，不进 GitHub
+- [x] Watchlist 名单 v1 定版（2026-12-15 PM 确认）：18 个账号写入 `DEFAULT_WATCH_ACCOUNTS` 默认值 + credibility prior（一手 0.90–0.97 / 快讯 0.68–0.85 / 事件源头 0.72–0.88 / crypto 低权重 0.55–0.68）
 
 ### 5.8 工程与交付
 
 - [x] GitHub 仓库 `fzheng/hyperliquid-lab`，public，`main` 分支
 - [x] 每次 push 单独批准、manifest 排除 `.env`、远端 head 验证
 - [x] PM 本地 Mac clone 路径与 SSH remote 约定
-- [x] README、EVENT_RADAR、AOYING_SYSTEM、X_SOURCE、DESIGN 文档
-- [x] 30 个事件雷达单元测试通过
+- [x] README、EVENT_RADAR、AOYING_SYSTEM、X_SOURCE、DESIGN、AUTOMATION、AGENTS 文档
+- [x] 33 个事件雷达单元测试通过（2026-12-15）
 - [x] `full` 一键运行端到端实测通过
 
 ### 5.9 关键提交记录
@@ -669,6 +677,10 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 | `1f8dfd5` | Local Aoying runner |
 | `17cdca9` | X source and derivatives integration |
 | `39f6dc5` | X OAuth refresh flow |
+| `1199c96` | Add DESIGN.md |
+| `a6d339b` | Add risk budget v1 |
+| `f19c2ef` | Add sample library and outcome accumulation |
+| `98b3d94` | Add X watchlist v1 and daily automation |
 
 ---
 
@@ -676,12 +688,11 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 
 ### 6.1 需要 PM 提供输入才能完成
 
-- [ ] **X watchlist 账号清单**：10–20 个高信噪比账号。没有清单，watchlist 路线只能停留在代码层。
 - [ ] **X Developer app 配置**：`X_CLIENT_ID`、confidential client 的 `X_CLIENT_SECRET`、callback URL、API credits/access。没有这些，OAuth/home timeline 不能真实拉取。
 - [ ] **本地 Mac full 运行确认**：云端等价 full 已跑通；PM 本地 `git pull && ./scripts/run_aoying.sh full --open` 是否跑通、报告是否符合预期，尚未确认。
-- [ ] **作者可信度调参**：`data/author_credibility.json` 需要 PM 对账号质量的判断。
-- [ ] **风险预算确认**：单票 max risk、cluster risk、daily loss、convex satellite 总预算、stable core 与生活现金边界，需要 PM 定版。
-- [ ] **AVGO 票据 target 决策**：现有票据缺 target，preflight 正确 BLOCK；是否补 target、继续观察或关闭，需要 PM 决定。注意：这只是记录中的票据，不是系统路线图中心。
+- [ ] **作者可信度调参**：v1 prior 已设；后续按真实抓取质量用 `data/author_credibility.json` 微调。
+- [ ] **Stable core 与生活现金边界**：satellite 风险预算 v1 已定版；stable core 配置与生活现金隔离仍需 PM 定版。
+- [x] ~~AVGO 票据 target 决策~~：2026-12-14 已按 pass 规则回填 not_triggered 关闭，旧 levels 作废，不补造 target。
 
 ### 6.2 数据层未完成
 
@@ -720,7 +731,7 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 
 - [ ] Web UI / dashboard：当前是 CLI + Markdown 报告。
 - [ ] 告警渠道定版：JSONL/webhook 已有，Telegram/邮件/手机推送未定。
-- [ ] 调度与守护进程：watch 可手动跑；launchd/systemd/cron 模板未定版。
+- [ ] 调度守护进程：每日 launchd 模板已备（待 PM 本地安装确认）；watch 长驻守护与失败告警未定版。
 - [ ] 数据库备份与迁移：SQLite 本地文件，备份、恢复、schema migration 策略未写。
 - [ ] 云端与本地 DB 同步策略：代码同步，数据不同步；是否需要同步、如何避免冲突未定。
 - [ ] 成本监控：X API、数据源 API、LLM 调用成本上限与告警未接入。
@@ -742,10 +753,9 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 
 ### P0：先让系统每天能用
 
-1. PM 本地跑通 `full --open`，确认报告可读、速度可接受。
-2. 给出 X watchlist 10–20 个账号，先跑 watchlist，不急着 home timeline。
-3. 定版风险预算：单票、cluster、daily loss、satellite 总预算。
-4. 每张候选票据都记录 outcome，包括 skipped/not_triggered。
+1. PM 本地 `git pull` 后装 launchd 每日自动跑，确认日报可读、速度可接受。
+2. 配 X Developer token，实测 `x-fetch --mode watchlist`（名单已定版 18 个）。
+3. 每张候选票据都记录 outcome，包括 skipped/not_triggered；pending queue 清零为常态。
 
 ### P1：积累样本与校准
 
@@ -756,7 +766,7 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 
 ### P2：自动化但不失控
 
-1. 每 6 小时 X + 日报调度，带成本上限和失败告警。
+1. 每 6 小时 X Following 时间线摘要（需 home timeline 实测成功后才建调度），带成本上限和失败告警。
 2. Watch 守护进程与手机告警。
 3. Paper/shadow execution。
 4. 组合层风险与账户对账。
@@ -799,13 +809,18 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - `AOYING_SYSTEM.md`：熬鹰系统原则与路线图
 - `EVENT_RADAR.md`：事件雷达模块与命令细节
 - `X_SOURCE.md`：X 关注源三条路线与 OAuth 配置
-- `scripts/run_aoying.sh`：本地一键运行
+- `AUTOMATION.md`：每日自动跑（launchd/cron）
+- `AGENTS.md`：其他 agent 的 how-to-run 与硬边界
+- `scripts/run_aoying.sh` / `scripts/daily_aoying.sh`：本地一键与每日运行
 - `tests/test_event_radar.py`：事件雷达单元测试
 
+---
+
+## 10. 附录：风险预算 / 样本库 / 每日自动跑细节
 
 风险预算 v1 已写入 `risk_budget.json`：base ticket 0.25%、单票上限 0.50%、cluster 0.50%、总 open risk 1.00%、日亏停 1.00%、周亏停 2.00%、satellite drawdown 停/复盘 5.00%、单票 notional 上限 20%、最低 RR 1.5R、偏好 RR 2.0R、连亏 4 笔暂停。查看：`.venv/bin/python -m event_radar risk-budget --equity 100000`。本地覆盖可放 `data/risk_budget.json` 或用 `AOYING_RISK_BUDGET` 指定路径。
 
-## Sample library / outcome 样本积累
+### Sample library / outcome 样本积累
 
 `samples` 把每张票据 join 成一条可审计样本（事件 + 预登记 levels + 最新 outcome revision）：
 
@@ -820,7 +835,7 @@ Review 聚合 win rate、expectancy R、total R/PnL、average win/loss、slippag
 - Process 样本（skipped/not_triggered/expired）只测纪律，永不进 R 序列；只有 closed 且有 realized R 的样本 validation-eligible，进度按 30 笔 closed 显示。
 - Fees 未记录时不能声称 costs_included；导出 JSONL/CSV 供离线分析，数据库仍是唯一事实源。
 
-## 每日自动跑
+### 每日自动跑
 
 `scripts/daily_aoying.sh` 一次运行完成 ingest + derivatives + watch 告警 + 日报 + 样本导出，
 macOS launchd 模板在 `scripts/com.fzheng.aoying-daily.plist`（工作日 08:00 / 17:30），

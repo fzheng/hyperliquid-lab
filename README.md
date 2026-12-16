@@ -1,13 +1,16 @@
-# Hyperliquid 实验交易平台（Testnet / Paper）
+# Hyperliquid Lab + 熬鹰事件雷达
 
-仅用于实验和训练交易算法：**不接主网、不放真钱**。默认 `paper` 模式——用主网实时行情模拟成交，连钱包都不需要。
+两部分：`event_radar/` 是熬鹰式事件驱动交易研究层（热点/注意力/传导/regime/crowded/票据/样本，
+**没有下单代码**）；repo 根目录是 Hyperliquid 实验平台（paper/testnet/live 三种模式）。
+其他 agent 或新接手的人先读 [`AGENTS.md`](AGENTS.md)（how to run + 硬边界）。
 
-## 两种模式
+## Hyperliquid lab 三种模式
 
 | 模式 | 说明 | 需要什么 |
 |---|---|---|
 | `paper`（默认） | 读主网实时行情，订单在本地模拟撮合，训练算法、回测、记日志 | 什么都不需要 |
 | `testnet` | 在 Hyperliquid testnet 下真实订单，资金是水龙头领的 mock USDC | testnet 钱包 + agent wallet |
+| `live` | 主网实盘，硬风控门控：确认短语、默认 $100 单笔 / $500 仓位 / $50 日亏 halt / 1x leverage、agent wallet、dead man's switch | 明确批准 + 本地 `.env` 配置；本项目至今未下真实订单、未用真实私钥 |
 
 注意：testnet 水龙头只给**已在主网 deposit 过**的地址发 1,000 mock USDC。纯实验建议直接用 `paper` 模式，完全绕开这个门槛；testnet 盘口也比主网薄得多，价格会偏离主网，只适合验证下单链路，不适合评估策略收益。
 
@@ -35,7 +38,9 @@ python backtest.py --file data/BTC_1h.csv --strategy ma
 
 ## 设计文档
 
-项目起因、PM 目的、系统设计、已完成项与未完成项见 [`DESIGN.md`](DESIGN.md)。
+项目起因、PM 目的、系统设计、已完成项与未完成项见 [`DESIGN.md`](DESIGN.md)；
+运行与接手说明见 [`AGENTS.md`](AGENTS.md)，每日定时见 [`AUTOMATION.md`](AUTOMATION.md)，
+X 关注源见 [`X_SOURCE.md`](X_SOURCE.md)。
 
 ## 事件雷达 + 交易票据
 

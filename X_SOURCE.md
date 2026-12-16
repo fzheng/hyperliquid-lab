@@ -80,7 +80,7 @@ IFTTT / Zapier / Make / 自写脚本把帖子 POST 到 `/events`，带
 
 ## 推荐落地顺序
 
-1. 先选 10–20 个 watchlist 账号，用 app bearer 跑通 `x-fetch --mode watchlist`。
+1. Watchlist v1 已定版（18 个账号，见下）；配好 token 后跑通 `x-fetch --mode watchlist`。
 2. 给账号调 `data/author_credibility.json`，观察 attention/aoying-score 是否被噪音污染。
 3. 如果确实需要 Following 全量，再做 OAuth PKCE + refresh，并把每 6 小时总结接到 `aoying-daily`。
 4. Webhook 作为无 API 额度时的兜底。
