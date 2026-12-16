@@ -1,3 +1,22 @@
 {
-  "accounts": ["elonmusk", "federalreserve", "secgov"]
+  "accounts": [
+    "federalreserve",
+    "secgov",
+    "BLS_gov",
+    "binance",
+    "okx",
+    "coinbase",
+    "HyperliquidX",
+    "DeItaone",
+    "FirstSquawk",
+    "NickTimiraos",
+    "KobeissiLetter",
+    "tier10k",
+    "elonmusk",
+    "nvidia",
+    "sama",
+    "thankUcrypto",
+    "WuBlockchain",
+    "unusual_whales"
+  ]
 }

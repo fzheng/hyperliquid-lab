@@ -84,3 +84,17 @@ IFTTT / Zapier / Make / 自写脚本把帖子 POST 到 `/events`，带
 2. 给账号调 `data/author_credibility.json`，观察 attention/aoying-score 是否被噪音污染。
 3. 如果确实需要 Following 全量，再做 OAuth PKCE + refresh，并把每 6 小时总结接到 `aoying-daily`。
 4. Webhook 作为无 API 额度时的兜底。
+
+## Watchlist 名单 v1（2026-12-15 Feng 确认）
+
+18 个账号，写入 `DEFAULT_WATCH_ACCOUNTS`（无本地 `data/x_accounts.json` / `X_WATCH_ACCOUNTS` 时的默认），
+credibility prior 在 `event_radar/newsflow.py`：
+
+- 一手/官方（0.90–0.97）：federalreserve, secgov, BLS_gov, binance, okx, coinbase, HyperliquidX
+- 快讯/宏观（0.68–0.85，需一手确认）：DeItaone, FirstSquawk, NickTimiraos, KobeissiLetter, tier10k
+- 事件源头（0.72–0.88）：elonmusk, nvidia, sama
+- Crypto 低权重（0.55–0.68，只看 attention）：thankUcrypto, WuBlockchain, unusual_whales
+
+本地覆盖：`x-accounts --add/--remove` 写 `data/x_accounts.json`，或设 `X_WATCH_ACCOUNTS`。
+抓取仍需 X Developer token；名单本身不等于已接通。
+

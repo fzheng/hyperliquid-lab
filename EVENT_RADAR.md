@@ -264,3 +264,22 @@ Derivatives 已接入 Aoying 日报 Liquidation/basis section 和 preflight casc
 - Process 样本（skipped/not_triggered/expired）只测纪律，永不进 R 序列；只有 closed 且有 realized R 的样本 validation-eligible，进度按 30 笔 closed 显示。
 - Fees 未记录时不能声称 costs_included；导出 JSONL/CSV 供离线分析，数据库仍是唯一事实源。
 
+## Watchlist 名单 v1（2026-12-15 Feng 确认）
+
+18 个账号，写入 `DEFAULT_WATCH_ACCOUNTS`（无本地 `data/x_accounts.json` / `X_WATCH_ACCOUNTS` 时的默认），
+credibility prior 在 `event_radar/newsflow.py`：
+
+- 一手/官方（0.90–0.97）：federalreserve, secgov, BLS_gov, binance, okx, coinbase, HyperliquidX
+- 快讯/宏观（0.68–0.85，需一手确认）：DeItaone, FirstSquawk, NickTimiraos, KobeissiLetter, tier10k
+- 事件源头（0.72–0.88）：elonmusk, nvidia, sama
+- Crypto 低权重（0.55–0.68，只看 attention）：thankUcrypto, WuBlockchain, unusual_whales
+
+本地覆盖：`x-accounts --add/--remove` 写 `data/x_accounts.json`，或设 `X_WATCH_ACCOUNTS`。
+抓取仍需 X Developer token；名单本身不等于已接通。
+
+## 每日自动跑
+
+`scripts/daily_aoying.sh` 一次运行完成 ingest + derivatives + watch 告警 + 日报 + 样本导出，
+macOS launchd 模板在 `scripts/com.fzheng.aoying-daily.plist`（工作日 08:00 / 17:30），
+说明见 `AUTOMATION.md`。自动化只产出报告和告警，不下单。
+

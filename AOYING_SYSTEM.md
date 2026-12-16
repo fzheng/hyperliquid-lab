@@ -154,3 +154,9 @@ Derivatives 已接入 Aoying 日报 Liquidation/basis section 和 preflight casc
 - Process 样本（skipped/not_triggered/expired）只测纪律，永不进 R 序列；只有 closed 且有 realized R 的样本 validation-eligible，进度按 30 笔 closed 显示。
 - Fees 未记录时不能声称 costs_included；导出 JSONL/CSV 供离线分析，数据库仍是唯一事实源。
 
+## 每日自动跑
+
+`scripts/daily_aoying.sh` 一次运行完成 ingest + derivatives + watch 告警 + 日报 + 样本导出，
+macOS launchd 模板在 `scripts/com.fzheng.aoying-daily.plist`（工作日 08:00 / 17:30），
+说明见 `AUTOMATION.md`。自动化只产出报告和告警，不下单。
+

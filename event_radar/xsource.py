@@ -24,13 +24,16 @@ class XApiError(RuntimeError):
     pass
 
 
+DEFAULT_WATCH_ACCOUNTS = ['federalreserve', 'secgov', 'BLS_gov', 'binance', 'okx', 'coinbase', 'HyperliquidX', 'DeItaone', 'FirstSquawk', 'NickTimiraos', 'KobeissiLetter', 'tier10k', 'elonmusk', 'nvidia', 'sama', 'thankUcrypto', 'WuBlockchain', 'unusual_whales']
+
+
 def load_accounts(path: str | Path | None = None) -> list[str]:
     env_accounts = os.environ.get("X_WATCH_ACCOUNTS", "")
     if env_accounts.strip():
         return _clean_accounts(env_accounts.split(","))
     accounts_path = Path(path) if path else DEFAULT_ACCOUNTS_FILE
     if not accounts_path.exists():
-        return []
+        return list(DEFAULT_WATCH_ACCOUNTS)
     data = json.loads(accounts_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         data = data.get("accounts") or []

@@ -44,7 +44,8 @@ from event_radar.store import EventStore
 from event_radar.transmission import discover_second_order, transmission_graph
 from event_radar.validation import make_run, metrics_from_r, register_experiment, walk_forward_folds
 from event_radar.tickets import create_ticket, size_position, validate_ticket
-from event_radar.xsource import build_authorize_url, events_from_x_payload, newest_id, pkce_pair
+from event_radar.xsource import DEFAULT_WATCH_ACCOUNTS, build_authorize_url, events_from_x_payload, load_accounts, newest_id, pkce_pair
+from event_radar.newsflow import load_author_credibility
 
 
 class EventRadarTests(unittest.TestCase):
@@ -994,6 +995,16 @@ class EventRadarTests(unittest.TestCase):
         self.assertEqual(closed["missing_fields"], [])
         self.assertIn("NVDA", export_jsonl(samples))
         self.assertIn("sample_id", export_csv(samples))
+
+
+    def test_default_x_watchlist_and_credibility(self):
+        self.assertEqual(len(DEFAULT_WATCH_ACCOUNTS), 18)
+        self.assertIn("thankUcrypto", DEFAULT_WATCH_ACCOUNTS)
+        self.assertEqual(load_accounts("/nonexistent/x_accounts.json"), DEFAULT_WATCH_ACCOUNTS)
+        cred = load_author_credibility("/nonexistent/author.json")
+        self.assertGreater(cred["federalreserve"], cred["thankucrypto"])
+        for handle in DEFAULT_WATCH_ACCOUNTS:
+            self.assertIn(handle.lower(), cred)
 
 
 if __name__ == "__main__":

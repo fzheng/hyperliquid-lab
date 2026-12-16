@@ -27,6 +27,20 @@ DEFAULT_AUTHOR_CREDIBILITY = {
     "cnbc": 0.78,
     "coindesk": 0.72,
     "unusual_whales": 0.68,
+    "bls_gov": 0.97,
+    "binance": 0.9,
+    "okx": 0.9,
+    "coinbase": 0.9,
+    "hyperliquidx": 0.9,
+    "deitaone": 0.75,
+    "firstsquawk": 0.75,
+    "nicktimiraos": 0.85,
+    "kobeissiletter": 0.68,
+    "tier10k": 0.7,
+    "nvidia": 0.88,
+    "sama": 0.8,
+    "thankucrypto": 0.55,
+    "wublockchain": 0.68,
 }
 
 POSITIVE_TERMS = {
